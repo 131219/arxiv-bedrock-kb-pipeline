@@ -1,0 +1,13 @@
+{
+  "Comment": "Placeholder. We will implement the workflow after the local parser works.",
+  "StartAt": "InitializeRun",
+  "States": {
+    "InitializeRun": {
+      "Type": "Pass",
+      "Result": {
+        "status": "NOT_IMPLEMENTED"
+      },
+      "End": true
+    }
+  }
+}
