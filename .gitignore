@@ -34,3 +34,7 @@ output/
 .idea/
 .vscode/
 *.egg-info/
+
+# Generated manifest files
+manifest.jsonl
+data/manifests/
