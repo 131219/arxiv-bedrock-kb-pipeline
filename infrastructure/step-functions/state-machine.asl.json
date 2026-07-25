@@ -40,10 +40,11 @@
             "Retry": [
               {
                 "ErrorEquals": [
-                  "Batch.AWSBatchException"
+                  "Batch.AWSBatchException",
+                  "States.TaskFailed"
                 ],
-                "IntervalSeconds": 30,
-                "MaxAttempts": 2,
+                "IntervalSeconds": 20,
+                "MaxAttempts": 3,
                 "BackoffRate": 2.0
               }
             ],
@@ -114,7 +115,7 @@
         {
           "Variable": "$.bedrock_status.IngestionJob.Status",
           "StringEquals": "COMPLETE",
-          "Next": "PipelineSucceeded"
+          "Next": "BuildRunSummary"
         },
         {
           "Variable": "$.bedrock_status.IngestionJob.Status",
@@ -133,6 +134,55 @@
       "Type": "Fail",
       "Error": "BedrockIngestionFailed",
       "Cause": "Amazon Bedrock Knowledge Base ingestion did not complete."
+    },
+    "WriteRunSummary": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:559050237716:function:arxiv-run-summary-writer",
+        "Payload": {
+          "output_bucket.$": "$.output_bucket",
+          "run_id.$": "$.run_id",
+          "run_summary.$": "$.run_summary"
+        }
+      },
+      "ResultSelector": {
+        "bucket.$": "$.Payload.bucket",
+        "key.$": "$.Payload.key",
+        "status.$": "$.Payload.status"
+      },
+      "ResultPath": "$.summary_write",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "PipelineSucceeded"
+    },
+    "BuildRunSummary": {
+      "Type": "Pass",
+      "Parameters": {
+        "run_id.$": "$.run_id",
+        "manifest_bucket.$": "$.manifest_bucket",
+        "manifest_key.$": "$.manifest_key",
+        "max_concurrency.$": "$.max_concurrency",
+        "knowledge_base_id.$": "$.bedrock_status.IngestionJob.KnowledgeBaseId",
+        "data_source_id.$": "$.bedrock_status.IngestionJob.DataSourceId",
+        "ingestion_job_id.$": "$.bedrock_status.IngestionJob.IngestionJobId",
+        "ingestion_status.$": "$.bedrock_status.IngestionJob.Status",
+        "started_at.$": "$.bedrock_status.IngestionJob.StartedAt",
+        "updated_at.$": "$.bedrock_status.IngestionJob.UpdatedAt"
+      },
+      "ResultPath": "$.run_summary",
+      "Next": "WriteRunSummary"
     }
   }
 }
