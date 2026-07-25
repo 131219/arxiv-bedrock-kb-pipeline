@@ -1,13 +1,138 @@
 {
-  "Comment": "Placeholder. We will implement the workflow after the local parser works.",
-  "StartAt": "InitializeRun",
+  "Comment": "Process arXiv TAR archives in parallel using AWS Batch.",
+  "StartAt": "ProcessArchives",
   "States": {
-    "InitializeRun": {
-      "Type": "Pass",
-      "Result": {
-        "status": "NOT_IMPLEMENTED"
+    "ProcessArchives": {
+      "Type": "Map",
+      "Label": "ArxivArchives",
+      "ItemReader": {
+        "Resource": "arn:aws:states:::s3:getObject",
+        "ReaderConfig": {
+          "InputType": "JSONL"
+        },
+        "Parameters": {
+          "Bucket.$": "$.manifest_bucket",
+          "Key.$": "$.manifest_key"
+        }
       },
-      "End": true
+      "ItemSelector": {
+        "line_number.$": "$$.Map.Item.Value.sequence_number",
+        "output_bucket.$": "$.output_bucket"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "DISTRIBUTED",
+          "ExecutionType": "STANDARD"
+        },
+        "StartAt": "SubmitBatchJob",
+        "States": {
+          "SubmitBatchJob": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::batch:submitJob.sync",
+            "Parameters": {
+              "JobName.$": "States.Format('arxiv-archive-line-{}', $.line_number)",
+              "JobQueue": "arn:aws:batch:us-east-1:559050237716:job-queue/arxiv-job-queue",
+              "JobDefinition": "arn:aws:batch:us-east-1:559050237716:job-definition/arxiv-pipeline-job:5",
+              "ContainerOverrides": {
+                "Command.$": "States.Array('--line-number', States.Format('{}', $.line_number), '--output-bucket', $.output_bucket)"
+              }
+            },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Batch.AWSBatchException"
+                ],
+                "IntervalSeconds": 30,
+                "MaxAttempts": 2,
+                "BackoffRate": 2.0
+              }
+            ],
+            "End": true
+          }
+        }
+      },
+      "MaxConcurrencyPath": "$.max_concurrency",
+      "ToleratedFailureCount": 0,
+      "ResultPath": null,
+      "Next": "StartBedrockIngestion"
+    },
+    "PipelineSucceeded": {
+      "Type": "Succeed"
+    },
+    "StartBedrockIngestion": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:bedrockagent:startIngestionJob",
+      "Parameters": {
+        "KnowledgeBaseId": "L5V7IRHDAG",
+        "DataSourceId": "YX4U92DHGS",
+        "Description.$": "States.Format('arXiv ingestion run {}', $.run_id)"
+      },
+      "ResultPath": "$.bedrock_start",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "BedrockAgent.ThrottlingException",
+            "BedrockAgent.InternalServerException"
+          ],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "WaitForBedrockIngestion"
+    },
+    "WaitForBedrockIngestion": {
+      "Type": "Wait",
+      "Seconds": 30,
+      "Next": "GetBedrockIngestionStatus"
+    },
+    "GetBedrockIngestionStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:bedrockagent:getIngestionJob",
+      "Parameters": {
+        "KnowledgeBaseId": "L5V7IRHDAG",
+        "DataSourceId": "YX4U92DHGS",
+        "IngestionJobId.$": "$.bedrock_start.IngestionJob.IngestionJobId"
+      },
+      "ResultPath": "$.bedrock_status",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "BedrockAgent.ThrottlingException",
+            "BedrockAgent.InternalServerException"
+          ],
+          "IntervalSeconds": 10,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Next": "CheckBedrockIngestionStatus"
+    },
+    "CheckBedrockIngestionStatus": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.bedrock_status.IngestionJob.Status",
+          "StringEquals": "COMPLETE",
+          "Next": "PipelineSucceeded"
+        },
+        {
+          "Variable": "$.bedrock_status.IngestionJob.Status",
+          "StringEquals": "FAILED",
+          "Next": "BedrockIngestionFailed"
+        },
+        {
+          "Variable": "$.bedrock_status.IngestionJob.Status",
+          "StringEquals": "STOPPED",
+          "Next": "BedrockIngestionFailed"
+        }
+      ],
+      "Default": "WaitForBedrockIngestion"
+    },
+    "BedrockIngestionFailed": {
+      "Type": "Fail",
+      "Error": "BedrockIngestionFailed",
+      "Cause": "Amazon Bedrock Knowledge Base ingestion did not complete."
     }
   }
 }

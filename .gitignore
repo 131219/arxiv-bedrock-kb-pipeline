@@ -38,3 +38,22 @@ output/
 # Generated manifest files
 manifest.jsonl
 data/manifests/
+
+# Generated AWS deployment files
+job-definition-v*.json
+*-test-input.json
+distributed-map-*.json
+distributed-map-*.jsonl
+*-run-summary.json
+
+# Local generated manifests and data
+manifest.jsonl
+data/
+*.tar
+*.pdf
+
+# macOS and Python cache
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/

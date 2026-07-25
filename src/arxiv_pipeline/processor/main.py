@@ -78,14 +78,18 @@ def main() -> None:
     print(json.dumps(work_item, indent=2))
 
     process_archive(
-        source_bucket=work_item["source_bucket"],
-        source_key=work_item["source_key"],
-        output_bucket=args.output_bucket,
-        request_payer=work_item.get(
-            "request_payer",
-            "requester",
-        ),
-    )
+    source_bucket=work_item["source_bucket"],
+    source_key=work_item["source_key"],
+    output_bucket=args.output_bucket,
+    run_id=work_item["run_id"],
+    target_year=work_item["target_year"],
+    target_month=work_item["target_month"],
+    expected_item_count=work_item.get("number_of_items"),
+    request_payer=work_item.get(
+        "request_payer",
+        "requester",
+    ),
+)
 
 
 if __name__ == "__main__":
