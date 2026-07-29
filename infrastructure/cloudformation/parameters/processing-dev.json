@@ -1,0 +1,26 @@
+[
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "SubnetIds",
+    "ParameterValue": "subnet-00a00c3dd5537d361,subnet-09a2fd5e4ef7a04b9,subnet-0e603eab0612135c8,subnet-012632e86a20eb345,subnet-06b630893f1dc4d2c,subnet-0a13243d996eb47c6"
+  },
+  {
+    "ParameterKey": "SecurityGroupIds",
+    "ParameterValue": "sg-0f6b5004deb87496f"
+  },
+  {
+    "ParameterKey": "MaxVcpus",
+    "ParameterValue": "16"
+  },
+  {
+    "ParameterKey": "AssignPublicIp",
+    "ParameterValue": "ENABLED"
+  },
+  {
+    "ParameterKey": "ImageTag",
+    "ParameterValue": "validation-v1"
+  }
+]
