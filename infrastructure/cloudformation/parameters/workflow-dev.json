@@ -1,0 +1,22 @@
+[
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "ProjectName",
+    "ParameterValue": "arxiv"
+  },
+  {
+    "ParameterKey": "RunSummaryCodeS3Key",
+    "ParameterValue": "artifacts/lambda/run-summary-writer.zip"
+  },
+  {
+    "ParameterKey": "KnowledgeBaseId",
+    "ParameterValue": "L5V7IRHDAG"
+  },
+  {
+    "ParameterKey": "DataSourceId",
+    "ParameterValue": "YX4U92DHGS"
+  }
+]
