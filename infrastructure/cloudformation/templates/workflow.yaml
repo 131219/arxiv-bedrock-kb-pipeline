@@ -2,8 +2,8 @@ AWSTemplateFormatVersion: "2010-09-09"
 
 Description: >
   Workflow infrastructure for the arXiv ingestion pipeline, including
-  the run-summary Lambda function, Step Functions execution role,
-  and distributed ingestion state machine.
+  manifest-parser and run-summary Lambda functions, the Step Functions
+  execution role, and distributed ingestion state machine.
 
 Parameters:
   Environment:
@@ -23,6 +23,11 @@ Parameters:
     Default: artifacts/lambda/run-summary-writer.zip
     Description: S3 key containing the run-summary Lambda ZIP package.
 
+  ManifestParserCodeS3Key:
+    Type: String
+    Default: artifacts/lambda/manifest-parser.zip
+    Description: S3 key containing the manifest-parser Lambda ZIP package.
+
   KnowledgeBaseId:
     Type: String
     Description: Amazon Bedrock Knowledge Base ID.
@@ -32,6 +37,86 @@ Parameters:
     Description: Amazon Bedrock Knowledge Base data source ID.
 
 Resources:
+  ManifestParserLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-manifest-parser-lambda-role-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+      Policies:
+        - PolicyName: ManifestParserS3Policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadOfficialArxivManifest
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource: arn:aws:s3:::arxiv/pdf/arXiv_pdf_manifest.xml
+
+              - Sid: WriteGeneratedWorkLists
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub:
+                    - "arn:${AWS::Partition}:s3:::${CorpusBucket}/control/worklists/*"
+                    - CorpusBucket:
+                        Fn::ImportValue:
+                          Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+      Tags:
+        - Key: Project
+          Value: arxiv-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
+  ManifestParserFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-manifest-parser-${Environment}"
+      Description: Generates a monthly arXiv JSONL work list in S3.
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt ManifestParserLambdaRole.Arn
+      Timeout: 180
+      MemorySize: 512
+
+      Environment:
+        Variables:
+          MANIFEST_BUCKET:
+            Fn::ImportValue:
+              Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+      Code:
+        S3Bucket:
+          Fn::ImportValue:
+            Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+        S3Key: !Ref ManifestParserCodeS3Key
+
+      Tags:
+        - Key: Project
+          Value: arxiv-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
   RunSummaryLambdaRole:
     Type: AWS::IAM::Role
     Properties:
@@ -122,11 +207,16 @@ Resources:
                 Action:
                   - s3:GetObject
                 Resource:
-                  Fn::Sub:
-                    - "arn:${AWS::Partition}:s3:::${CorpusBucket}/orchestration/manifests/*"
-                    - CorpusBucket:
-                        Fn::ImportValue:
-                          Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+                  - Fn::Sub:
+                      - "arn:${AWS::Partition}:s3:::${CorpusBucket}/control/worklists/*"
+                      - CorpusBucket:
+                          Fn::ImportValue:
+                            Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+                  - Fn::Sub:
+                      - "arn:${AWS::Partition}:s3:::${CorpusBucket}/orchestration/manifests/*"
+                      - CorpusBucket:
+                          Fn::ImportValue:
+                            Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
 
               - Sid: StartDistributedMapExecutions
                 Effect: Allow
@@ -157,8 +247,8 @@ Resources:
                 Resource:
                   - Fn::ImportValue:
                       Fn::Sub: "${ProjectName}-${Environment}-batch-job-queue-arn"
-                  - Fn::ImportValue:
-                      Fn::Sub: "${ProjectName}-${Environment}-batch-job-definition-arn"
+                  - !Sub "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job-definition/${ProjectName}-pipeline-job-${Environment}"
+                  - !Sub "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job-definition/${ProjectName}-pipeline-job-${Environment}:*"
 
               - Sid: MonitorBatchJobs
                 Effect: Allow
@@ -186,15 +276,17 @@ Resources:
                   - bedrock:GetIngestionJob
                 Resource: "*"
 
-        - PolicyName: InvokeRunSummaryLambdaPolicy
+        - PolicyName: InvokeWorkflowLambdasPolicy
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: InvokeRunSummaryWriter
+              - Sid: InvokeWorkflowLambdas
                 Effect: Allow
                 Action:
                   - lambda:InvokeFunction
-                Resource: !GetAtt RunSummaryFunction.Arn
+                Resource:
+                  - !GetAtt ManifestParserFunction.Arn
+                  - !GetAtt RunSummaryFunction.Arn
 
         - PolicyName: StepFunctionsLoggingPolicy
           PolicyDocument:
@@ -249,10 +341,9 @@ Resources:
           Fn::ImportValue:
             Fn::Sub: "${ProjectName}-${Environment}-batch-job-queue-arn"
 
-        BatchJobDefinitionArn:
-          Fn::ImportValue:
-            Fn::Sub: "${ProjectName}-${Environment}-batch-job-definition-arn"
+        BatchJobDefinitionName: !Sub "${ProjectName}-pipeline-job-${Environment}"
 
+        ManifestParserFunctionArn: !GetAtt ManifestParserFunction.Arn
         RunSummaryFunctionArn: !GetAtt RunSummaryFunction.Arn
         KnowledgeBaseId: !Ref KnowledgeBaseId
         DataSourceId: !Ref DataSourceId
@@ -260,8 +351,46 @@ Resources:
       DefinitionString: |
         {
           "Comment": "Process arXiv TAR archives in parallel using AWS Batch.",
-          "StartAt": "ProcessArchives",
+          "StartAt": "GenerateManifest",
           "States": {
+            "GenerateManifest": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${ManifestParserFunctionArn}",
+                "Payload": {
+                  "run_id.$": "$.run_id",
+                  "year.$": "$.year",
+                  "month.$": "$.month",
+                  "archive_limit.$": "$.archive_limit"
+                }
+              },
+              "ResultSelector": {
+                "run_id.$": "$.Payload.run_id",
+                "year.$": "$.Payload.year",
+                "month.$": "$.Payload.month",
+                "manifest_bucket.$": "$.Payload.manifest_bucket",
+                "manifest_key.$": "$.Payload.manifest_key",
+                "archive_count.$": "$.Payload.archive_count",
+                "expected_pdf_count.$": "$.Payload.expected_pdf_count",
+                "total_archive_bytes.$": "$.Payload.total_archive_bytes"
+              },
+              "ResultPath": "$.manifest_generation",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 3,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Next": "ProcessArchives"
+            },
             "ProcessArchives": {
               "Type": "Map",
               "Label": "ArxivArchives",
@@ -271,12 +400,19 @@ Resources:
                   "InputType": "JSONL"
                 },
                 "Parameters": {
-                  "Bucket.$": "$.manifest_bucket",
-                  "Key.$": "$.manifest_key"
+                  "Bucket.$": "$.manifest_generation.manifest_bucket",
+                  "Key.$": "$.manifest_generation.manifest_key"
                 }
               },
               "ItemSelector": {
-                "line_number.$": "$$.Map.Item.Value.sequence_number",
+                "source_bucket.$": "$$.Map.Item.Value.source_bucket",
+                "source_key.$": "$$.Map.Item.Value.source_key",
+                "request_payer.$": "$$.Map.Item.Value.request_payer",
+                "run_id.$": "$$.Map.Item.Value.run_id",
+                "target_year.$": "$$.Map.Item.Value.target_year",
+                "target_month.$": "$$.Map.Item.Value.target_month",
+                "sequence_number.$": "$$.Map.Item.Value.sequence_number",
+                "number_of_items.$": "$$.Map.Item.Value.number_of_items",
                 "output_bucket.$": "$.output_bucket"
               },
               "ItemProcessor": {
@@ -290,11 +426,18 @@ Resources:
                     "Type": "Task",
                     "Resource": "arn:aws:states:::batch:submitJob.sync",
                     "Parameters": {
-                      "JobName.$": "States.Format('arxiv-archive-line-{}', $.line_number)",
+                      "JobName.$": "States.Format('arxiv-archive-{}', $.sequence_number)",
                       "JobQueue": "${BatchJobQueueArn}",
-                      "JobDefinition": "${BatchJobDefinitionArn}",
-                      "ContainerOverrides": {
-                        "Command.$": "States.Array('--manifest', '/app/manifest.jsonl', '--line-number', States.Format('{}', $.line_number), '--output-bucket', $.output_bucket)"
+                      "JobDefinition": "${BatchJobDefinitionName}",
+                      "Parameters": {
+                        "source_bucket.$": "$.source_bucket",
+                        "source_key.$": "$.source_key",
+                        "request_payer.$": "$.request_payer",
+                        "run_id.$": "$.run_id",
+                        "target_year.$": "States.Format('{}', $.target_year)",
+                        "target_month.$": "States.Format('{}', $.target_month)",
+                        "expected_item_count.$": "States.Format('{}', $.number_of_items)",
+                        "output_bucket.$": "$.output_bucket"
                       }
                     },
                     "Retry": [
@@ -396,8 +539,11 @@ Resources:
               "Type": "Pass",
               "Parameters": {
                 "run_id.$": "$.run_id",
-                "manifest_bucket.$": "$.manifest_bucket",
-                "manifest_key.$": "$.manifest_key",
+                "manifest_bucket.$": "$.manifest_generation.manifest_bucket",
+                "manifest_key.$": "$.manifest_generation.manifest_key",
+                "archive_count.$": "$.manifest_generation.archive_count",
+                "expected_pdf_count.$": "$.manifest_generation.expected_pdf_count",
+                "total_archive_bytes.$": "$.manifest_generation.total_archive_bytes",
                 "max_concurrency.$": "$.max_concurrency",
                 "knowledge_base_id.$": "$.bedrock_status.IngestionJob.KnowledgeBaseId",
                 "data_source_id.$": "$.bedrock_status.IngestionJob.DataSourceId",
@@ -456,6 +602,12 @@ Resources:
           Value: CloudFormation
 
 Outputs:
+  ManifestParserFunctionArn:
+    Description: ARN of the CloudFormation-managed manifest-parser Lambda.
+    Value: !GetAtt ManifestParserFunction.Arn
+    Export:
+      Name: !Sub "${ProjectName}-${Environment}-manifest-parser-function-arn"
+
   RunSummaryFunctionArn:
     Description: ARN of the CloudFormation-managed run-summary Lambda.
     Value: !GetAtt RunSummaryFunction.Arn

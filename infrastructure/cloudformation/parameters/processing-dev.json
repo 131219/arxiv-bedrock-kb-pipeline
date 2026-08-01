@@ -21,6 +21,6 @@
   },
   {
     "ParameterKey": "ImageTag",
-    "ParameterValue": "validation-v1"
+    "ParameterValue": "direct-workitem-v1"
   }
 ]

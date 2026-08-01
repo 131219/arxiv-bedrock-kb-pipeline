@@ -246,17 +246,35 @@ Resources:
         - FARGATE
 
       Parameters:
-        manifest: /app/manifest.jsonl
-        line_number: "1"
+        source_bucket: arxiv
+        source_key: ""
+        request_payer: requester
+        run_id: ""
+        target_year: "2026"
+        target_month: "6"
+        expected_item_count: "0"
+        output_bucket: ""
 
       ContainerProperties:
         Image: !Sub ${ProcessingRepository.RepositoryUri}:${ImageTag}
 
         Command:
-          - --manifest
-          - Ref::manifest
-          - --line-number
-          - Ref::line_number
+          - --source-bucket
+          - Ref::source_bucket
+          - --source-key
+          - Ref::source_key
+          - --request-payer
+          - Ref::request_payer
+          - --run-id
+          - Ref::run_id
+          - --target-year
+          - Ref::target_year
+          - --target-month
+          - Ref::target_month
+          - --expected-item-count
+          - Ref::expected_item_count
+          - --output-bucket
+          - Ref::output_bucket
 
         JobRoleArn: !GetAtt BatchJobRole.Arn
         ExecutionRoleArn: !GetAtt BatchTaskExecutionRole.Arn

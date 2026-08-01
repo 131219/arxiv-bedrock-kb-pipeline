@@ -57,3 +57,14 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Python build artifacts
+build/
+__pycache__/
+*.pyc
+
+# Lambda deployment packages
+infrastructure/lambda/manifest_parser/*.zip
+
+# Temporary CloudFormation backups
+*.yaml.backup

@@ -9,8 +9,6 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 COPY src ./src
 
-COPY manifest.jsonl ./manifest.jsonl
-
 ENV PYTHONPATH=/app/src
 ENV PYTHONUNBUFFERED=1
 

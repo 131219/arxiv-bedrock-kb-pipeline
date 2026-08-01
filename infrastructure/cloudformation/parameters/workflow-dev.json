@@ -12,6 +12,10 @@
     "ParameterValue": "artifacts/lambda/run-summary-writer.zip"
   },
   {
+    "ParameterKey": "ManifestParserCodeS3Key",
+    "ParameterValue": "artifacts/lambda/manifest-parser-archive-limit-v1.zip"
+  },
+  {
     "ParameterKey": "KnowledgeBaseId",
     "ParameterValue": "L5V7IRHDAG"
   },

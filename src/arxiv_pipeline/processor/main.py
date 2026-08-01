@@ -1,3 +1,7 @@
+"""Command-line entry point for processing one arXiv TAR archive."""
+
+from __future__ import annotations
+
 import argparse
 import json
 import os
@@ -11,10 +15,8 @@ def read_work_item(
     manifest_path: Path,
     line_number: int,
 ) -> dict[str, Any]:
-    """
-    Read one JSON object from a JSONL work list.
-    Line numbering starts from 1.
-    """
+    """Read one JSON object from a JSONL work list."""
+
     if line_number < 1:
         raise ValueError("line_number must be at least 1")
 
@@ -32,20 +34,32 @@ def read_work_item(
 
 
 def parse_arguments() -> argparse.Namespace:
+    """Parse Batch-container command-line arguments."""
+
     parser = argparse.ArgumentParser(
-        description="Process one archive from the work list."
+        description="Process one arXiv TAR archive."
     )
 
+    # Production mode: Step Functions passes the work item directly.
+    parser.add_argument("--source-bucket")
+    parser.add_argument("--source-key")
+    parser.add_argument("--request-payer", default="requester")
+    parser.add_argument("--run-id")
+    parser.add_argument("--target-year", type=int)
+    parser.add_argument("--target-month", type=int)
+    parser.add_argument("--expected-item-count", type=int)
+
+    # Legacy/local mode: read one line from a local JSONL file.
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path("manifest.jsonl"),
+        default=None,
     )
 
     parser.add_argument(
         "--line-number",
         type=int,
-        default=1,
+        default=None,
     )
 
     parser.add_argument(
@@ -60,7 +74,54 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def build_work_item(args: argparse.Namespace) -> dict[str, Any]:
+    """Build a work item from direct arguments or a local manifest."""
+
+    if args.source_key:
+        required_direct_arguments = {
+            "source_bucket": args.source_bucket,
+            "run_id": args.run_id,
+            "target_year": args.target_year,
+            "target_month": args.target_month,
+        }
+
+        missing_fields = [
+            field_name
+            for field_name, value in required_direct_arguments.items()
+            if value is None
+        ]
+
+        if missing_fields:
+            raise ValueError(
+                "Missing required direct-processing arguments: "
+                + ", ".join(missing_fields)
+            )
+
+        return {
+            "source_bucket": args.source_bucket,
+            "source_key": args.source_key,
+            "request_payer": args.request_payer,
+            "run_id": args.run_id,
+            "target_year": args.target_year,
+            "target_month": args.target_month,
+            "number_of_items": args.expected_item_count,
+        }
+
+    if args.manifest is not None and args.line_number is not None:
+        return read_work_item(
+            manifest_path=args.manifest,
+            line_number=args.line_number,
+        )
+
+    raise ValueError(
+        "Provide either direct archive arguments beginning with "
+        "--source-key, or provide both --manifest and --line-number."
+    )
+
+
 def main() -> None:
+    """Process exactly one archive."""
+
     args = parse_arguments()
 
     if not args.output_bucket:
@@ -69,27 +130,24 @@ def main() -> None:
             "set the OUTPUT_BUCKET environment variable."
         )
 
-    work_item = read_work_item(
-        manifest_path=args.manifest,
-        line_number=args.line_number,
-    )
+    work_item = build_work_item(args)
 
     print("Selected work item:")
     print(json.dumps(work_item, indent=2))
 
     process_archive(
-    source_bucket=work_item["source_bucket"],
-    source_key=work_item["source_key"],
-    output_bucket=args.output_bucket,
-    run_id=work_item["run_id"],
-    target_year=work_item["target_year"],
-    target_month=work_item["target_month"],
-    expected_item_count=work_item.get("number_of_items"),
-    request_payer=work_item.get(
-        "request_payer",
-        "requester",
-    ),
-)
+        source_bucket=work_item["source_bucket"],
+        source_key=work_item["source_key"],
+        output_bucket=args.output_bucket,
+        run_id=work_item["run_id"],
+        target_year=work_item["target_year"],
+        target_month=work_item["target_month"],
+        expected_item_count=work_item.get("number_of_items"),
+        request_payer=work_item.get(
+            "request_payer",
+            "requester",
+        ),
+    )
 
 
 if __name__ == "__main__":
