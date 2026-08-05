@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 from arxiv_pipeline.manifest.reader import (
     build_work_items,
@@ -70,7 +71,7 @@ def lambda_handler(
 
     destination_key = event.get(
         "manifest_key",
-        f"control/worklists/arxiv-{year:04d}-{month:02d}.jsonl",
+        f"control/worklists/{run_id}.jsonl",
     )
 
     temporary_directory = Path("/tmp")
@@ -93,6 +94,41 @@ def lambda_handler(
         year=year,
         month=month,
     )
+
+    skip_completed = event.get("skip_completed", True)
+
+    if skip_completed:
+        remaining_records = []
+
+        for record in selected_records:
+            archive_name = Path(record.filename).name
+            archive_id = Path(archive_name).stem
+            success_marker_key = (
+                f"status/arxiv/{archive_id}/_SUCCESS.json"
+            )
+
+            try:
+                s3_client.head_object(
+                    Bucket=destination_bucket,
+                    Key=success_marker_key,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "message": "Skipping completed archive",
+                            "archive_id": archive_id,
+                        }
+                    )
+                )
+            except ClientError as error:
+                error_code = error.response["Error"]["Code"]
+
+                if error_code in {"404", "NoSuchKey", "NotFound"}:
+                    remaining_records.append(record)
+                else:
+                    raise
+
+        selected_records = remaining_records
 
     archive_limit_value = event.get("archive_limit")
 

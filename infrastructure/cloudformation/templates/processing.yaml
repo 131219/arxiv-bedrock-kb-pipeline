@@ -194,6 +194,7 @@ Resources:
                   StringLike:
                     s3:prefix:
                       - processed/*
+                      - status/*
 
       Tags:
         - Key: Project

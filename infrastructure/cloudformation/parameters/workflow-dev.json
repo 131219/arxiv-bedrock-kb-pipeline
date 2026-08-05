@@ -13,7 +13,7 @@
   },
   {
     "ParameterKey": "ManifestParserCodeS3Key",
-    "ParameterValue": "artifacts/lambda/manifest-parser-archive-limit-v1.zip"
+    "ParameterValue": "artifacts/lambda/manifest-parser-wave1-v1.zip"
   },
   {
     "ParameterKey": "KnowledgeBaseId",
