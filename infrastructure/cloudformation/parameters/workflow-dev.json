@@ -22,5 +22,9 @@
   {
     "ParameterKey": "DataSourceId",
     "ParameterValue": "YX4U92DHGS"
+  },
+  {
+    "ParameterKey": "ValidateOutputsCodeS3Key",
+    "ParameterValue": "artifacts/lambda/validate-outputs-v1.zip"
   }
 ]

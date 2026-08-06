@@ -28,6 +28,11 @@ Parameters:
     Default: artifacts/lambda/manifest-parser.zip
     Description: S3 key containing the manifest-parser Lambda ZIP package.
 
+  ValidateOutputsCodeS3Key:
+    Type: String
+    Default: artifacts/lambda/validate-outputs.zip
+    Description: S3 key containing the output-validation Lambda ZIP package.
+
   KnowledgeBaseId:
     Type: String
     Description: Amazon Bedrock Knowledge Base ID.
@@ -134,6 +139,103 @@ Resources:
           Fn::ImportValue:
             Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
         S3Key: !Ref ManifestParserCodeS3Key
+
+      Tags:
+        - Key: Project
+          Value: arxiv-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
+  ValidateOutputsLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-validate-outputs-lambda-role-${Environment}"
+
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+            Action:
+              - sts:AssumeRole
+
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+      Policies:
+        - PolicyName: ValidateOutputsS3Policy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadGeneratedWorkLists
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  Fn::Sub:
+                    - "arn:${AWS::Partition}:s3:::${CorpusBucket}/control/worklists/*"
+                    - CorpusBucket:
+                        Fn::ImportValue:
+                          Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+              - Sid: ReadArchiveSuccessMarkers
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  Fn::Sub:
+                    - "arn:${AWS::Partition}:s3:::${CorpusBucket}/status/arxiv/*"
+                    - CorpusBucket:
+                        Fn::ImportValue:
+                          Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+              - Sid: WriteValidationReports
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  Fn::Sub:
+                    - "arn:${AWS::Partition}:s3:::${CorpusBucket}/reports/*"
+                    - CorpusBucket:
+                        Fn::ImportValue:
+                          Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+      Tags:
+        - Key: Project
+          Value: arxiv-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
+  ValidateOutputsFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-validate-outputs-${Environment}"
+      Description: Validates archive completion markers before Bedrock ingestion.
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt ValidateOutputsLambdaRole.Arn
+      Timeout: 300
+      MemorySize: 512
+
+      Environment:
+        Variables:
+          OUTPUT_BUCKET:
+            Fn::ImportValue:
+              Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+
+      Code:
+        S3Bucket:
+          Fn::ImportValue:
+            Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"
+        S3Key: !Ref ValidateOutputsCodeS3Key
 
       Tags:
         - Key: Project
@@ -312,6 +414,7 @@ Resources:
                   - lambda:InvokeFunction
                 Resource:
                   - !GetAtt ManifestParserFunction.Arn
+                  - !GetAtt ValidateOutputsFunction.Arn
                   - !GetAtt RunSummaryFunction.Arn
 
         - PolicyName: StepFunctionsLoggingPolicy
@@ -370,6 +473,7 @@ Resources:
         BatchJobDefinitionName: !Sub "${ProjectName}-pipeline-job-${Environment}"
 
         ManifestParserFunctionArn: !GetAtt ManifestParserFunction.Arn
+        ValidateOutputsFunctionArn: !GetAtt ValidateOutputsFunction.Arn
         RunSummaryFunctionArn: !GetAtt RunSummaryFunction.Arn
         KnowledgeBaseId: !Ref KnowledgeBaseId
         DataSourceId: !Ref DataSourceId
@@ -485,7 +589,63 @@ Resources:
               "MaxConcurrencyPath": "$.max_concurrency",
               "ToleratedFailureCount": 0,
               "ResultPath": null,
-              "Next": "StartBedrockIngestion"
+              "Next": "ValidateOutputs"
+            },
+            "ValidateOutputs": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${ValidateOutputsFunctionArn}",
+                "Payload": {
+                  "run_id.$": "$.run_id",
+                  "manifest_bucket.$": "$.manifest_generation.manifest_bucket",
+                  "manifest_key.$": "$.manifest_generation.manifest_key",
+                  "output_bucket.$": "$.output_bucket"
+                }
+              },
+              "ResultSelector": {
+                "run_id.$": "$.Payload.run_id",
+                "validation_passed.$": "$.Payload.validation_passed",
+                "expected_archive_count.$": "$.Payload.expected_archive_count",
+                "valid_archive_count.$": "$.Payload.valid_archive_count",
+                "invalid_archive_count.$": "$.Payload.invalid_archive_count",
+                "expected_pdf_count.$": "$.Payload.expected_pdf_count",
+                "successful_pdf_count.$": "$.Payload.successful_pdf_count",
+                "failed_pdf_count.$": "$.Payload.failed_pdf_count",
+                "report_bucket.$": "$.Payload.report_bucket",
+                "report_key.$": "$.Payload.report_key"
+              },
+              "ResultPath": "$.validation",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 3,
+                  "BackoffRate": 2.0
+                }
+              ],
+              "Next": "CheckValidationResult"
+            },
+            "CheckValidationResult": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.validation.validation_passed",
+                  "BooleanEquals": true,
+                  "Next": "StartBedrockIngestion"
+                }
+              ],
+              "Default": "OutputValidationFailed"
+            },
+            "OutputValidationFailed": {
+              "Type": "Fail",
+              "Error": "OutputValidationFailed",
+              "Cause": "Processed archive outputs failed centralized validation."
             },
             "StartBedrockIngestion": {
               "Type": "Task",
