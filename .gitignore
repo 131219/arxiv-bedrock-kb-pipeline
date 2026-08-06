@@ -68,3 +68,4 @@ infrastructure/lambda/manifest_parser/*.zip
 
 # Temporary CloudFormation backups
 *.yaml.backup
+infrastructure/lambda/**/*.zip
