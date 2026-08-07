@@ -42,17 +42,54 @@ def test_distributed_map_has_retry_and_zero_tolerance():
     assert "States.TaskFailed" in retry_errors
 
 
-def test_successful_ingestion_builds_and_writes_summary():
+def test_complete_ingestion_checks_document_failures():
     definition = load_definition()
     states = definition["States"]
 
     complete_choice = next(
         choice
-        for choice in states["CheckBedrockIngestionStatus"]["Choices"]
+        for choice in states[
+            "CheckBedrockIngestionStatus"
+        ]["Choices"]
         if choice.get("StringEquals") == "COMPLETE"
     )
 
-    assert complete_choice["Next"] == "BuildRunSummary"
+    assert (
+        complete_choice["Next"]
+        == "CheckBedrockDocumentFailures"
+    )
+
+    failure_check = states["CheckBedrockDocumentFailures"]
+
+    assert failure_check["Type"] == "Choice"
+    assert failure_check["Default"] == "BedrockDocumentsFailed"
+
+    zero_failures = failure_check["Choices"][0]
+
+    assert zero_failures == {
+        "Variable": (
+            "$.bedrock_status.IngestionJob."
+            "Statistics.NumberOfDocumentsFailed"
+        ),
+        "NumericEquals": 0,
+        "Next": "BuildRunSummary",
+    }
+
+
+def test_bedrock_document_failures_stop_workflow():
+    definition = load_definition()
+    states = definition["States"]
+
+    failure_state = states["BedrockDocumentsFailed"]
+
+    assert failure_state["Type"] == "Fail"
+    assert failure_state["Error"] == "BedrockDocumentsFailed"
+
+
+def test_successful_ingestion_builds_and_writes_summary():
+    definition = load_definition()
+    states = definition["States"]
+
     assert states["BuildRunSummary"]["Next"] == "WriteRunSummary"
 
     write_summary = states["WriteRunSummary"]

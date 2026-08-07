@@ -702,7 +702,7 @@ Resources:
                 {
                   "Variable": "$.bedrock_status.IngestionJob.Status",
                   "StringEquals": "COMPLETE",
-                  "Next": "BuildRunSummary"
+                  "Next": "CheckBedrockDocumentFailures"
                 },
                 {
                   "Variable": "$.bedrock_status.IngestionJob.Status",
@@ -721,6 +721,22 @@ Resources:
               "Type": "Fail",
               "Error": "BedrockIngestionFailed",
               "Cause": "Amazon Bedrock Knowledge Base ingestion did not complete."
+            },
+            "CheckBedrockDocumentFailures": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.bedrock_status.IngestionJob.Statistics.NumberOfDocumentsFailed",
+                  "NumericEquals": 0,
+                  "Next": "BuildRunSummary"
+                }
+              ],
+              "Default": "BedrockDocumentsFailed"
+            },
+            "BedrockDocumentsFailed": {
+              "Type": "Fail",
+              "Error": "BedrockDocumentsFailed",
+              "Cause": "Amazon Bedrock completed ingestion, but one or more documents failed."
             },
             "BuildRunSummary": {
               "Type": "Pass",
