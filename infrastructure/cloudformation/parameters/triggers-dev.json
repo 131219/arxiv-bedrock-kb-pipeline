@@ -1,0 +1,42 @@
+[
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  },
+  {
+    "ParameterKey": "ProjectName",
+    "ParameterValue": "arxiv"
+  },
+  {
+    "ParameterKey": "ScheduleState",
+    "ParameterValue": "DISABLED"
+  },
+  {
+    "ParameterKey": "ScheduleExpression",
+    "ParameterValue": "cron(0 2 1 * ? *)"
+  },
+  {
+    "ParameterKey": "ScheduleTimezone",
+    "ParameterValue": "America/Los_Angeles"
+  },
+  {
+    "ParameterKey": "TargetYear",
+    "ParameterValue": "2026"
+  },
+  {
+    "ParameterKey": "TargetMonth",
+    "ParameterValue": "6"
+  },
+  {
+    "ParameterKey": "ArchiveLimit",
+    "ParameterValue": "10"
+  },
+  {
+    "ParameterKey": "MaxConcurrency",
+    "ParameterValue": "2"
+  },
+  {
+    "ParameterKey": "NotificationEmail",
+    "ParameterValue": "pra1312@uw.edu"
+  }
+]
