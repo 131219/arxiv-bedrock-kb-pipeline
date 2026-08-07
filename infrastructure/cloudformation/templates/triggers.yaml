@@ -185,6 +185,31 @@ Resources:
         Fn::ImportValue:
           Fn::Sub: "${ProjectName}-${Environment}-notification-topic-arn"
 
+  BatchJobFailureRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${ProjectName}-batch-job-failed-${Environment}"
+      Description: Publishes failed arXiv AWS Batch jobs to SNS.
+      State: ENABLED
+
+      EventPattern:
+        source:
+          - aws.batch
+        detail-type:
+          - Batch Job State Change
+        detail:
+          status:
+            - FAILED
+          jobQueue:
+            - Fn::ImportValue:
+                Fn::Sub: "${ProjectName}-${Environment}-batch-job-queue-arn"
+
+      Targets:
+        - Id: BatchFailureNotificationTopic
+          Arn:
+            Fn::ImportValue:
+              Fn::Sub: "${ProjectName}-${Environment}-notification-topic-arn"
+
   NotificationTopicPolicy:
     Type: AWS::SNS::TopicPolicy
     Properties:
@@ -195,7 +220,7 @@ Resources:
       PolicyDocument:
         Version: "2012-10-17"
         Statement:
-          - Sid: AllowEventBridgePublish
+          - Sid: AllowWorkflowStatusEventBridgePublish
             Effect: Allow
             Principal:
               Service:
@@ -205,10 +230,23 @@ Resources:
             Resource:
               Fn::ImportValue:
                 Fn::Sub: "${ProjectName}-${Environment}-notification-topic-arn"
-
             Condition:
               ArnEquals:
                 aws:SourceArn: !GetAtt WorkflowStatusRule.Arn
+
+          - Sid: AllowBatchFailureEventBridgePublish
+            Effect: Allow
+            Principal:
+              Service:
+                - events.amazonaws.com
+            Action:
+              - sns:Publish
+            Resource:
+              Fn::ImportValue:
+                Fn::Sub: "${ProjectName}-${Environment}-notification-topic-arn"
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt BatchJobFailureRule.Arn
 
 Outputs:
   SchedulerRoleArn:
@@ -222,3 +260,7 @@ Outputs:
   WorkflowStatusRuleArn:
     Description: ARN of the workflow status EventBridge rule.
     Value: !GetAtt WorkflowStatusRule.Arn
+
+  BatchJobFailureRuleArn:
+    Description: ARN of the AWS Batch failure EventBridge rule.
+    Value: !GetAtt BatchJobFailureRule.Arn
