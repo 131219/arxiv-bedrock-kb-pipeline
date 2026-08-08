@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,37 @@ def required_integer(event: dict[str, Any], field_name: str) -> int:
         ) from error
 
 
+def resolve_target_month(
+    event: dict[str, Any],
+    now: datetime | None = None,
+) -> tuple[int, int]:
+    """Resolve an explicit month or default to the previous UTC month."""
+
+    year_value = event.get("year")
+    month_value = event.get("month")
+
+    if year_value is not None or month_value is not None:
+        if year_value is None or month_value is None:
+            raise ValueError(
+                "year and month must either both be provided or both be omitted"
+            )
+
+        year = int(year_value)
+        month = int(month_value)
+
+        if not 1 <= month <= 12:
+            raise ValueError("month must be between 1 and 12")
+
+        return year, month
+
+    now = now or datetime.now(timezone.utc)
+
+    if now.month == 1:
+        return now.year - 1, 12
+
+    return now.year, now.month - 1
+
+
 def lambda_handler(
     event: dict[str, Any],
     context: Any,
@@ -53,8 +85,7 @@ def lambda_handler(
         )
     )
 
-    year = required_integer(event, "year")
-    month = required_integer(event, "month")
+    year, month = resolve_target_month(event)
 
     destination_bucket = (
         event.get("manifest_bucket")
@@ -67,7 +98,11 @@ def lambda_handler(
             "is required"
         )
 
-    run_id = event.get("run_id") or f"arxiv-{year:04d}-{month:02d}"
+    request_suffix = getattr(context, "aws_request_id", "manual")[:8]
+
+    run_id = event.get("run_id") or (
+        f"arxiv-{year:04d}-{month:02d}-{request_suffix}"
+    )
 
     destination_key = event.get(
         "manifest_key",

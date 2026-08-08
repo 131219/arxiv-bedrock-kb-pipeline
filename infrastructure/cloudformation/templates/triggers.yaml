@@ -30,31 +30,16 @@ Parameters:
     Type: String
     Default: "cron(0 2 1 * ? *)"
     Description: >
-      EventBridge Scheduler expression. Default runs at 02:00 UTC
-      on the first day of every month when enabled.
+      EventBridge Scheduler expression. Default runs at 02:00
+      in the configured schedule timezone on the first day of every month.
 
   ScheduleTimezone:
     Type: String
     Default: America/Los_Angeles
 
-  TargetYear:
-    Type: Number
-    Default: 2026
-
-  TargetMonth:
-    Type: Number
-    Default: 6
-    MinValue: 1
-    MaxValue: 12
-
-  ArchiveLimit:
-    Type: Number
-    Default: 10
-    MinValue: 1
-
   MaxConcurrency:
     Type: Number
-    Default: 2
+    Default: 10
     MinValue: 1
 
   NotificationEmail:
@@ -127,18 +112,11 @@ Resources:
           Fn::Sub:
             - |
               {
-                "run_id": "scheduled-${Environment}",
-                "year": ${Year},
-                "month": ${Month},
-                "archive_limit": ${Limit},
                 "skip_completed": true,
                 "max_concurrency": ${Concurrency},
                 "output_bucket": "${CorpusBucket}"
               }
-            - Year: !Ref TargetYear
-              Month: !Ref TargetMonth
-              Limit: !Ref ArchiveLimit
-              Concurrency: !Ref MaxConcurrency
+            - Concurrency: !Ref MaxConcurrency
               CorpusBucket:
                 Fn::ImportValue:
                   Fn::Sub: "${ProjectName}-${Environment}-corpus-bucket-name"

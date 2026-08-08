@@ -488,13 +488,7 @@ Resources:
               "Resource": "arn:aws:states:::lambda:invoke",
               "Parameters": {
                 "FunctionName": "${ManifestParserFunctionArn}",
-                "Payload": {
-                  "run_id.$": "$.run_id",
-                  "year.$": "$.year",
-                  "month.$": "$.month",
-                  "archive_limit.$": "$.archive_limit",
-                  "skip_completed.$": "$.skip_completed"
-                }
+                "Payload.$": "$"
               },
               "ResultSelector": {
                 "run_id.$": "$.Payload.run_id",

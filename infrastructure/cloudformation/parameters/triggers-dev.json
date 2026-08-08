@@ -20,20 +20,8 @@
     "ParameterValue": "America/Los_Angeles"
   },
   {
-    "ParameterKey": "TargetYear",
-    "ParameterValue": "2026"
-  },
-  {
-    "ParameterKey": "TargetMonth",
-    "ParameterValue": "6"
-  },
-  {
-    "ParameterKey": "ArchiveLimit",
-    "ParameterValue": "10"
-  },
-  {
     "ParameterKey": "MaxConcurrency",
-    "ParameterValue": "2"
+    "ParameterValue": "10"
   },
   {
     "ParameterKey": "NotificationEmail",
