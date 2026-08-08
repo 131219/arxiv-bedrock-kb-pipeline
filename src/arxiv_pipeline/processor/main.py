@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from arxiv_pipeline.processor.worker import process_archive
+from arxiv_pipeline.processor.ledger import mark_archive_failed
 
 
 def read_work_item(
@@ -48,6 +49,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--target-year", type=int)
     parser.add_argument("--target-month", type=int)
     parser.add_argument("--expected-item-count", type=int)
+    parser.add_argument("--tar-md5")
 
     # Legacy/local mode: read one line from a local JSONL file.
     parser.add_argument(
@@ -105,6 +107,7 @@ def build_work_item(args: argparse.Namespace) -> dict[str, Any]:
             "target_year": args.target_year,
             "target_month": args.target_month,
             "number_of_items": args.expected_item_count,
+            "tar_md5": args.tar_md5,
         }
 
     if args.manifest is not None and args.line_number is not None:
@@ -135,19 +138,36 @@ def main() -> None:
     print("Selected work item:")
     print(json.dumps(work_item, indent=2))
 
-    process_archive(
-        source_bucket=work_item["source_bucket"],
-        source_key=work_item["source_key"],
-        output_bucket=args.output_bucket,
-        run_id=work_item["run_id"],
-        target_year=work_item["target_year"],
-        target_month=work_item["target_month"],
-        expected_item_count=work_item.get("number_of_items"),
-        request_payer=work_item.get(
-            "request_payer",
-            "requester",
-        ),
-    )
+    archive_id = Path(work_item["source_key"]).stem
+
+    try:
+        process_archive(
+            source_bucket=work_item["source_bucket"],
+            source_key=work_item["source_key"],
+            output_bucket=args.output_bucket,
+            run_id=work_item["run_id"],
+            target_year=work_item["target_year"],
+            target_month=work_item["target_month"],
+            expected_item_count=work_item.get("number_of_items"),
+            tar_md5=work_item.get("tar_md5"),
+            request_payer=work_item.get(
+                "request_payer",
+                "requester",
+            ),
+        )
+    except Exception as error:
+        try:
+            mark_archive_failed(
+                archive_id=archive_id,
+                error=error,
+            )
+        except Exception as ledger_error:
+            print(
+                "Failed to write FAILED state to DynamoDB: "
+                f"{type(ledger_error).__name__}: {ledger_error}"
+            )
+
+        raise
 
 
 if __name__ == "__main__":

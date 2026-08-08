@@ -544,6 +544,7 @@ Resources:
                 "target_month.$": "$$.Map.Item.Value.target_month",
                 "sequence_number.$": "$$.Map.Item.Value.sequence_number",
                 "number_of_items.$": "$$.Map.Item.Value.number_of_items",
+                "tar_md5.$": "$$.Map.Item.Value.tar_md5",
                 "output_bucket.$": "$.output_bucket"
               },
               "ItemProcessor": {
@@ -568,6 +569,7 @@ Resources:
                         "target_year.$": "States.Format('{}', $.target_year)",
                         "target_month.$": "States.Format('{}', $.target_month)",
                         "expected_item_count.$": "States.Format('{}', $.number_of_items)",
+                        "tar_md5.$": "$.tar_md5",
                         "output_bucket.$": "$.output_bucket"
                       }
                     },

@@ -7,6 +7,10 @@ from arxiv_pipeline.processor.downloader import (
 )
 from arxiv_pipeline.processor.extractor import extract_archive
 from arxiv_pipeline.processor.markdown_writer import save_markdown
+from arxiv_pipeline.processor.ledger import (
+    mark_archive_complete,
+    mark_archive_running,
+)
 from arxiv_pipeline.processor.pdf_parser import extract_pdf_text
 from arxiv_pipeline.processor.uploader import (
     s3_object_exists,
@@ -48,6 +52,7 @@ def process_archive(
     target_year: int,
     target_month: int,
     expected_item_count: int | None = None,
+    tar_md5: str | None = None,
     request_payer: str = "requester",
     maximum_failure_rate: float = 0.05,
 ) -> None:
@@ -81,6 +86,21 @@ def process_archive(
             "Skipping archive to prevent duplicate processing."
         )
         return
+
+    processor_version = __import__("os").getenv(
+        "PROCESSOR_VERSION",
+        "unknown",
+    )
+
+    mark_archive_running(
+        archive_id=archive_id,
+        run_id=run_id,
+        source_bucket=source_bucket,
+        source_key=source_key,
+        source_md5=tar_md5,
+        expected_pdfs=expected_item_count,
+        processor_version=processor_version,
+    )
 
     download_archive(
         s3_client=s3_client,
@@ -295,6 +315,14 @@ def process_archive(
         data=summary,
         destination_bucket=output_bucket,
         destination_key=success_marker_key,
+    )
+
+    mark_archive_complete(
+        archive_id=archive_id,
+        discovered_pdfs=total_count,
+        successful_pdfs=successful_count,
+        failed_pdfs=failed_count,
+        failure_rate=failure_rate,
     )
 
     print("Worker finished successfully.")

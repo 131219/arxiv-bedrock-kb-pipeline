@@ -97,7 +97,8 @@ def test_successful_ingestion_builds_and_writes_summary():
     assert write_summary["Resource"] == (
         "arn:aws:states:::lambda:invoke"
     )
-    assert write_summary["Parameters"]["FunctionName"].endswith(
-        ":function:arxiv-run-summary-writer"
+    assert (
+        write_summary["Parameters"]["FunctionName"]
+        == "${RunSummaryFunctionArn}"
     )
     assert write_summary["Next"] == "PipelineSucceeded"

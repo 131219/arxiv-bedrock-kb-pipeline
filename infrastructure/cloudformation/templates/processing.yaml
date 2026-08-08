@@ -144,6 +144,20 @@ Resources:
                   - s3:GetObjectVersion
                 Resource: arn:aws:s3:::arxiv/pdf/*
 
+        - PolicyName: ArchiveProcessingLedgerPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: UpdateArchiveProcessingLedger
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  Fn::ImportValue:
+                    Fn::Sub: arxiv-${Environment}-archive-processing-table-arn
+
         - PolicyName: ArxivOutputAndValidationPolicy
           PolicyDocument:
             Version: "2012-10-17"
@@ -254,6 +268,7 @@ Resources:
         target_year: "2026"
         target_month: "6"
         expected_item_count: "0"
+        tar_md5: ""
         output_bucket: ""
 
       ContainerProperties:
@@ -274,6 +289,8 @@ Resources:
           - Ref::target_month
           - --expected-item-count
           - Ref::expected_item_count
+          - --tar-md5
+          - Ref::tar_md5
           - --output-bucket
           - Ref::output_bucket
 
@@ -285,6 +302,14 @@ Resources:
             Value:
               Fn::ImportValue:
                 Fn::Sub: arxiv-${Environment}-corpus-bucket-name
+
+          - Name: ARCHIVE_PROCESSING_TABLE
+            Value:
+              Fn::ImportValue:
+                Fn::Sub: arxiv-${Environment}-archive-processing-table-name
+
+          - Name: PROCESSOR_VERSION
+            Value: !Ref ImageTag
 
         ResourceRequirements:
           - Type: VCPU

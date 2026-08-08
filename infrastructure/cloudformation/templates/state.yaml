@@ -1,0 +1,60 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+Description: >
+  Persistent archive processing state for the arXiv ingestion pipeline.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - test
+      - prod
+
+  ProjectName:
+    Type: String
+    Default: arxiv
+
+Resources:
+  ArchiveProcessingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-archive-processing-${Environment}"
+
+      BillingMode: PAY_PER_REQUEST
+
+      AttributeDefinitions:
+        - AttributeName: archive_id
+          AttributeType: S
+
+      KeySchema:
+        - AttributeName: archive_id
+          KeyType: HASH
+
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+
+      SSESpecification:
+        SSEEnabled: true
+
+      Tags:
+        - Key: Project
+          Value: arxiv-bedrock-kb-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
+Outputs:
+  ArchiveProcessingTableName:
+    Description: DynamoDB table containing archive processing state.
+    Value: !Ref ArchiveProcessingTable
+    Export:
+      Name: !Sub "${ProjectName}-${Environment}-archive-processing-table-name"
+
+  ArchiveProcessingTableArn:
+    Description: ARN of the archive processing DynamoDB table.
+    Value: !GetAtt ArchiveProcessingTable.Arn
+    Export:
+      Name: !Sub "${ProjectName}-${Environment}-archive-processing-table-arn"
