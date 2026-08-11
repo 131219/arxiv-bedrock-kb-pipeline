@@ -69,3 +69,10 @@ infrastructure/lambda/manifest_parser/*.zip
 # Temporary CloudFormation backups
 *.yaml.backup
 infrastructure/lambda/**/*.zip
+
+# Local IAM deployment policy files
+github-actions-trust-policy.json
+github-actions-deploy-policy.json
+cloudformation-deploy-trust-policy.json
+cloudformation-deploy-policy.json
+infrastructure/cloudformation/templates/processing.yaml.bak

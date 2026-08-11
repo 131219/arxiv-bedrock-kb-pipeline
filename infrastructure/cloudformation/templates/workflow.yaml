@@ -378,12 +378,18 @@ Resources:
                   - !Sub "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job-definition/${ProjectName}-pipeline-job-${Environment}"
                   - !Sub "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job-definition/${ProjectName}-pipeline-job-${Environment}:*"
 
-              - Sid: MonitorBatchJobs
+              - Sid: DescribeBatchJobs
                 Effect: Allow
                 Action:
                   - batch:DescribeJobs
-                  - batch:TerminateJob
                 Resource: "*"
+
+              - Sid: TerminatePipelineBatchJobs
+                Effect: Allow
+                Action:
+                  - batch:TerminateJob
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:batch:${AWS::Region}:${AWS::AccountId}:job/*"
 
               - Sid: ManageBatchCompletionEventRule
                 Effect: Allow
@@ -402,7 +408,8 @@ Resources:
                 Action:
                   - bedrock:StartIngestionJob
                   - bedrock:GetIngestionJob
-                Resource: "*"
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/${KnowledgeBaseId}"
 
         - PolicyName: InvokeWorkflowLambdasPolicy
           PolicyDocument:

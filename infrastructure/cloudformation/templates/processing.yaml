@@ -17,9 +17,9 @@ Parameters:
     Type: List<AWS::EC2::Subnet::Id>
     Description: Subnets used by AWS Batch Fargate tasks.
 
-  SecurityGroupIds:
-    Type: List<AWS::EC2::SecurityGroup::Id>
-    Description: Security groups attached to AWS Batch Fargate tasks.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC used by AWS Batch Fargate tasks.
 
   MaxVcpus:
     Type: Number
@@ -218,6 +218,27 @@ Resources:
         - Key: ManagedBy
           Value: CloudFormation
 
+  BatchSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: !Sub Dedicated security group for arxiv Batch Fargate tasks - ${Environment}
+      VpcId: !Ref VpcId
+
+      SecurityGroupEgress:
+        - IpProtocol: "-1"
+          CidrIp: 0.0.0.0/0
+          Description: Allow outbound access required by Batch processing
+
+      Tags:
+        - Key: Name
+          Value: !Sub arxiv-batch-sg-${Environment}
+        - Key: Project
+          Value: arxiv-pipeline
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: ManagedBy
+          Value: CloudFormation
+
   BatchComputeEnvironment:
     Type: AWS::Batch::ComputeEnvironment
     Properties:
@@ -228,7 +249,8 @@ Resources:
         Type: FARGATE
         MaxvCpus: !Ref MaxVcpus
         Subnets: !Ref SubnetIds
-        SecurityGroupIds: !Ref SecurityGroupIds
+        SecurityGroupIds:
+        - !Ref BatchSecurityGroup
       
       Tags:
         Project: arxiv-pipeline
@@ -237,8 +259,6 @@ Resources:
 
   BatchJobQueue:
     Type: AWS::Batch::JobQueue
-    DependsOn:
-      - BatchComputeEnvironment
     Properties:
       JobQueueName: !Sub arxiv-job-queue-${Environment}
       JobQueueType: ECS_FARGATE

@@ -130,35 +130,3 @@ def upload_json_lines(
     print(
         f"JSONL uploaded successfully: " f"s3://{destination_bucket}/{destination_key}"
     )
-
-
-def s3_object_exists(
-    s3_client: Any,
-    bucket: str,
-    key: str,
-) -> bool:
-    """
-    Return True when an S3 object exists.
-
-    Return False only when S3 reports that the object was not found.
-    Other AWS errors are raised so permission and service problems
-    are not silently ignored.
-    """
-    try:
-        s3_client.head_object(
-            Bucket=bucket,
-            Key=key,
-        )
-        return True
-
-    except s3_client.exceptions.ClientError as error:
-        error_code = error.response.get("Error", {}).get("Code")
-
-        if error_code in {
-            "404",
-            "NoSuchKey",
-            "NotFound",
-        }:
-            return False
-
-        raise
