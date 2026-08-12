@@ -63,8 +63,8 @@ jobs:
             -f Dockerfile.api \
             .
 
-  aws-oidc-test:
-    name: AWS OIDC Test
+  deploy-image:
+    name: Build and Push Ingestion Image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
@@ -74,39 +74,8 @@ jobs:
       contents: read
 
     steps:
-      - name: Show GitHub OIDC claims
-        shell: bash
-        run: |
-          RESPONSE=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
-
-          TOKEN=$(python -c 'import json,sys; print(json.load(sys.stdin)["value"])' <<< "$RESPONSE")
-
-          TOKEN="$TOKEN" python - <<'PYCODE'
-          import base64
-          import json
-          import os
-
-          token = os.environ["TOKEN"]
-          payload = token.split(".")[1]
-          payload += "=" * (-len(payload) % 4)
-
-          claims = json.loads(
-              base64.urlsafe_b64decode(payload).decode()
-          )
-
-          for key in [
-              "sub",
-              "aud",
-              "repository",
-              "repository_owner",
-              "repository_id",
-              "repository_owner_id",
-              "ref",
-          ]:
-              print(f"{key}: {claims.get(key)}")
-          PYCODE
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -117,3 +86,20 @@ jobs:
       - name: Verify AWS identity
         run: |
           aws sts get-caller-identity
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push ingestion image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: arxiv-pipeline-dev
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build             -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"             -f Dockerfile             .
+
+          docker push             "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+          echo "Pushed:"
+          echo "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
