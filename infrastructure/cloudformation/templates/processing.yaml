@@ -348,7 +348,7 @@ Resources:
 
         RuntimePlatform:
           OperatingSystemFamily: LINUX
-          CpuArchitecture: ARM64
+          CpuArchitecture: X86_64
 
         LogConfiguration:
           LogDriver: awslogs
