@@ -1,0 +1,338 @@
+# arXiv → Bedrock → MCP Project Handoff
+
+Last updated: 2026-08-14
+
+## Project Goal
+
+Build a production-quality AWS-native AI research paper assistant:
+
+arXiv
+→ ingestion pipeline
+→ S3 corpus
+→ Amazon Bedrock Knowledge Base
+→ retrieval service
+→ MCP server
+→ AI client such as ChatGPT or Claude.
+
+The current corpus is intentionally frozen.
+
+Do NOT start the full June 2026 backfill unless explicitly requested.
+
+---
+
+# 1. AWS Environment
+
+Region:
+us-east-1
+
+AWS CLI profile:
+arxiv-pipeline
+
+AWS account:
+559050237716
+
+Corpus bucket:
+arxiv-bedrock-kb-prateek-559050237716
+
+Bedrock Knowledge Base:
+L5V7IRHDAG
+
+Bedrock Data Source:
+YX4U92DHGS
+
+Step Functions state machine:
+arn:aws:states:us-east-1:559050237716:stateMachine:arxiv-ingestion-pipeline-dev
+
+Batch queue:
+arxiv-job-queue-dev
+
+Batch compute environment:
+arxiv-fargate-compute-dev
+
+Batch job definition:
+arxiv-pipeline-job-dev
+
+DynamoDB processing ledger:
+arxiv-archive-processing-dev
+
+---
+
+# 2. Current Ingestion Architecture
+
+arXiv requester-pays S3
+→ Manifest Parser Lambda
+→ JSONL worklist
+→ Step Functions Distributed Map
+→ AWS Batch Fargate
+→ TAR download
+→ PDF extraction
+→ text parsing
+→ Markdown sanitization
+→ Markdown + metadata upload to S3
+→ per-archive success/failure markers
+→ DynamoDB processing ledger
+→ centralized output validation
+→ Bedrock Knowledge Base ingestion
+→ Bedrock ingestion status/document failure validation
+→ run summary
+
+---
+
+# 3. Ingestion Status
+
+The ingestion pipeline is effectively production-hardened.
+
+Completed:
+
+- requester-pays arXiv S3 downloading
+- official monthly manifest parsing
+- JSONL worklists
+- Step Functions Distributed Map
+- AWS Batch Fargate workers
+- PDF extraction/parsing
+- Markdown sanitization
+- Markdown + metadata S3 output
+- success/failure markers
+- DynamoDB archive processing ledger
+- persistent skip/resume behavior
+- centralized validation
+- Bedrock Knowledge Base ingestion
+- Bedrock document-failure validation
+- dedicated Batch security group
+- monitoring cleanup
+- old non-dev Batch resource cleanup
+- GitHub Actions CI
+- Ruff
+- pytest
+- Python compile validation
+- CloudFormation linting
+- Docker image validation
+- GitHub OIDC authentication to AWS
+- immutable Git-SHA ECR image tags
+- CloudFormation deployment from CI
+- processing stack deployment from CI
+- workflow stack deployment from CI
+- deployed Batch image SHA verification
+
+Current tests:
+28 passing.
+
+---
+
+# 4. skip_completed Semantics
+
+The intended behavior is now implemented.
+
+skip_completed=true:
+completed archives are skipped.
+
+skip_completed=false:
+existing success markers do not prevent processing and the archive is
+intentionally reprocessed.
+
+Propagation path:
+
+Step Functions execution input
+→ Map ItemSelector
+→ Batch parameters
+→ Batch JobDefinition
+→ --skip-completed CLI argument
+→ argparse boolean
+→ process_archive()
+→ worker marker decision
+
+Regression tests were added.
+
+---
+
+# 5. Legacy Marker Acceptance Test
+
+Legacy archive tested:
+
+arXiv_pdf_2606_001
+
+The old marker lacked:
+
+- markdown_object_count
+- metadata_object_count
+- output_validation_passed
+
+A controlled execution was run with:
+
+year=2026
+month=6
+archive_limit=1
+skip_completed=false
+max_concurrency=1
+
+The execution SUCCEEDED.
+
+Final marker:
+
+expected_item_count: 132
+discovered_pdf_count: 132
+successful_count: 132
+failed_count: 0
+markdown_object_count: 132
+metadata_object_count: 132
+output_validation_passed: true
+
+This proves forced reprocessing and legacy-marker refresh work.
+
+---
+
+# 6. Docker / Batch Architecture Fix
+
+GitHub-hosted runners were producing linux/amd64 images.
+
+The Batch JobDefinition previously requested ARM64, causing:
+
+exec /usr/local/bin/python: exec format error
+
+Batch runtime was changed to:
+
+CpuArchitecture: X86_64
+
+A real CI deployment verified the corrected JobDefinition.
+
+---
+
+# 7. CI/CD Current State
+
+A push to main now performs:
+
+tests
+→ lint
+→ syntax validation
+→ CloudFormation validation
+→ Docker builds
+→ GitHub OIDC authentication
+→ immutable ECR push/reuse
+→ deploy arxiv-processing-dev
+→ deploy arxiv-workflow-dev
+→ verify Batch image == github.sha
+
+This flow has completed successfully.
+
+Remaining GitHub Actions warning:
+
+Node.js 20 deprecation warning from some actions.
+
+This is cleanup, not currently a blocker.
+
+---
+
+# 8. Corpus Scope
+
+Original June 2026 target was roughly:
+
+239 TAR archives
+~31,999 PDFs
+~126.6 GB
+
+The full June backfill is intentionally postponed.
+
+Do not automatically process another archive on every CI deployment.
+
+The existing corpus is being used to build the MCP product first.
+
+---
+
+# 9. MCP Current State
+
+There is existing MCP/API work in a git stash.
+
+Approximate stash name:
+
+mcp-api-work-in-progress
+
+Do NOT blindly pop it.
+
+First inspect:
+
+git stash list
+
+and inspect the stash contents before restoring.
+
+Known MCP work includes approximately:
+
+requirements-api.txt
+
+src/arxiv_pipeline/api/bedrock_service.py
+
+src/arxiv_pipeline/mcp/
+
+The MCP Python package is version 2.x.
+
+A local MCP server was already successfully initialized.
+
+A real MCP client successfully called:
+
+search_papers
+
+Bedrock retrieval already worked locally through the MCP path.
+
+---
+
+# 10. Remaining MCP/Product Work
+
+After ingestion documentation:
+
+1. Inspect MCP stash safely.
+2. Restore MCP/API work.
+3. Re-run tests.
+4. Finish typed MCP response models.
+5. Return clean paper metadata/citations.
+6. Do not expose raw Bedrock metadata.
+7. Add retrieval diversification where useful.
+8. Add MCP error handling and timeouts.
+9. Add MCP unit/integration tests.
+10. Production-host the MCP service in AWS.
+11. Add authentication/authorization.
+12. Connect ChatGPT and/or Claude as a real client.
+13. Add observability.
+14. Add retrieval evaluations.
+15. Add final architecture documentation.
+16. Add production/demo runbook.
+
+---
+
+# 11. Immediate Next Step
+
+Create:
+
+docs/ingestion-runbook.md
+
+The runbook should document:
+
+- starting ingestion
+- normal skip_completed=true runs
+- forced skip_completed=false runs
+- monitoring Step Functions
+- inspecting Distributed Map failures
+- inspecting Batch failures
+- CloudWatch Batch logs
+- checking success/failure markers
+- centralized validation reports
+- Bedrock ingestion checks
+- retry/resume/recovery procedures
+
+After the runbook is complete, treat the ingestion phase as DONE and
+move to restoring the MCP work.
+
+---
+
+# Working Style
+
+Build one small step at a time.
+
+Prefer terminal commands.
+
+Do not make many unrelated changes at once.
+
+Inspect actual AWS/code/log output before diagnosing failures.
+
+Explain AWS and code concepts in beginner-friendly language while building.
+
+The user wants to understand the project well enough to explain its
+architecture and engineering decisions in interviews.
