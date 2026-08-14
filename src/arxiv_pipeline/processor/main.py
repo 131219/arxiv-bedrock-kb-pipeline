@@ -12,6 +12,21 @@ from arxiv_pipeline.processor.worker import process_archive
 from arxiv_pipeline.processor.ledger import mark_archive_failed
 
 
+def parse_bool(value: str) -> bool:
+    """Parse true/false command-line values."""
+    normalized = value.strip().lower()
+
+    if normalized == "true":
+        return True
+
+    if normalized == "false":
+        return False
+
+    raise argparse.ArgumentTypeError(
+        "Expected true or false."
+    )
+
+
 def read_work_item(
     manifest_path: Path,
     line_number: int,
@@ -50,6 +65,11 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--target-month", type=int)
     parser.add_argument("--expected-item-count", type=int)
     parser.add_argument("--tar-md5")
+    parser.add_argument(
+        "--skip-completed",
+        type=parse_bool,
+        default=True,
+    )
 
     # Legacy/local mode: read one line from a local JSONL file.
     parser.add_argument(
@@ -108,6 +128,7 @@ def build_work_item(args: argparse.Namespace) -> dict[str, Any]:
             "target_month": args.target_month,
             "number_of_items": args.expected_item_count,
             "tar_md5": args.tar_md5,
+            "skip_completed": args.skip_completed,
         }
 
     if args.manifest is not None and args.line_number is not None:
@@ -153,6 +174,10 @@ def main() -> None:
             request_payer=work_item.get(
                 "request_payer",
                 "requester",
+            ),
+            skip_completed=work_item.get(
+                "skip_completed",
+                args.skip_completed,
             ),
         )
     except Exception as error:

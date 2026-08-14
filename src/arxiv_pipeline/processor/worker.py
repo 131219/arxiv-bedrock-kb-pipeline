@@ -55,6 +55,7 @@ def process_archive(
     tar_md5: str | None = None,
     request_payer: str = "requester",
     maximum_failure_rate: float = 0.05,
+    skip_completed: bool = True,
 ) -> None:
     """
     Download one TAR archive, process every PDF, upload Markdown and
@@ -74,7 +75,7 @@ def process_archive(
         f"status/arxiv/{archive_id}/_SUCCESS.json"
     )
 
-    if s3_object_exists(
+    if skip_completed and s3_object_exists(
         s3_client=s3_client,
         bucket=output_bucket,
         key=success_marker_key,

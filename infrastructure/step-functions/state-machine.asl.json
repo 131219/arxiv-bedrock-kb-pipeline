@@ -64,7 +64,8 @@
         "sequence_number.$": "$$.Map.Item.Value.sequence_number",
         "number_of_items.$": "$$.Map.Item.Value.number_of_items",
         "tar_md5.$": "$$.Map.Item.Value.tar_md5",
-        "output_bucket.$": "$.output_bucket"
+        "output_bucket.$": "$.output_bucket",
+        "skip_completed.$": "$.skip_completed"
       },
       "ItemProcessor": {
         "ProcessorConfig": {
@@ -89,7 +90,8 @@
                 "target_month.$": "States.Format('{}', $.target_month)",
                 "expected_item_count.$": "States.Format('{}', $.number_of_items)",
                 "tar_md5.$": "$.tar_md5",
-                "output_bucket.$": "$.output_bucket"
+                "output_bucket.$": "$.output_bucket",
+                "skip_completed.$": "States.Format('{}', $.skip_completed)"
               }
             },
             "Retry": [

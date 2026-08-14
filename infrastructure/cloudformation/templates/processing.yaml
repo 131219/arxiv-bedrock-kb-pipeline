@@ -290,6 +290,7 @@ Resources:
         expected_item_count: "0"
         tar_md5: ""
         output_bucket: ""
+        skip_completed: "true"
 
       ContainerProperties:
         Image: !Sub ${ProcessingRepository.RepositoryUri}:${ImageTag}
@@ -313,6 +314,8 @@ Resources:
           - Ref::tar_md5
           - --output-bucket
           - Ref::output_bucket
+          - --skip-completed
+          - Ref::skip_completed
 
         JobRoleArn: !GetAtt BatchJobRole.Arn
         ExecutionRoleArn: !GetAtt BatchTaskExecutionRole.Arn
