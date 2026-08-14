@@ -139,3 +139,37 @@ jobs:
               ImageTag="$IMAGE_TAG" \
             --no-fail-on-empty-changeset \
             --region us-east-1
+
+      - name: Verify deployed Batch image
+        env:
+          EXPECTED_TAG: ${{ github.sha }}
+        run: |
+          DEPLOYED_IMAGE=$(aws batch describe-job-definitions \
+            --job-definition-name arxiv-pipeline-job-dev \
+            --status ACTIVE \
+            --region us-east-1 \
+            --query 'sort_by(jobDefinitions,&revision)[-1].containerProperties.image' \
+            --output text)
+
+          PROCESSOR_VERSION=$(aws batch describe-job-definitions \
+            --job-definition-name arxiv-pipeline-job-dev \
+            --status ACTIVE \
+            --region us-east-1 \
+            --query 'sort_by(jobDefinitions,&revision)[-1].containerProperties.environment[?name==`PROCESSOR_VERSION`].value | [0]' \
+            --output text)
+
+          echo "Expected tag:      $EXPECTED_TAG"
+          echo "Deployed image:    $DEPLOYED_IMAGE"
+          echo "Processor version: $PROCESSOR_VERSION"
+
+          if [[ "$DEPLOYED_IMAGE" != *":$EXPECTED_TAG" ]]; then
+            echo "ERROR: Batch image does not match GitHub SHA."
+            exit 1
+          fi
+
+          if [[ "$PROCESSOR_VERSION" != "$EXPECTED_TAG" ]]; then
+            echo "ERROR: PROCESSOR_VERSION does not match GitHub SHA."
+            exit 1
+          fi
+
+          echo "Deployment verification passed."
