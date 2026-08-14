@@ -97,12 +97,27 @@ jobs:
           ECR_REPOSITORY: arxiv-pipeline-dev
           IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build             -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"             -f Dockerfile             .
+          if aws ecr describe-images \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" \
+            --region us-east-1 \
+            >/dev/null 2>&1
+          then
+            echo "Image already exists:"
+            echo "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+            echo "Reusing immutable image."
+          else
+            docker build \
+              -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+              -f Dockerfile \
+              .
 
-          docker push             "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+            docker push \
+              "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-          echo "Pushed:"
-          echo "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+            echo "Pushed:"
+            echo "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          fi
 
       - name: Deploy processing stack
         env:
