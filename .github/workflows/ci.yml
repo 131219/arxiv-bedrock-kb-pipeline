@@ -140,6 +140,22 @@ jobs:
             --no-fail-on-empty-changeset \
             --region us-east-1
 
+      - name: Deploy workflow stack
+        run: |
+          PARAMS=$(jq -r '
+            .[]
+            | "\(.ParameterKey)=\(.ParameterValue)"
+          ' infrastructure/cloudformation/parameters/workflow-dev.json)
+
+          aws cloudformation deploy \
+            --stack-name arxiv-workflow-dev \
+            --template-file infrastructure/cloudformation/templates/workflow.yaml \
+            --role-arn arn:aws:iam::559050237716:role/arxiv-cloudformation-deploy-dev \
+            --capabilities CAPABILITY_NAMED_IAM \
+            --parameter-overrides $PARAMS \
+            --no-fail-on-empty-changeset \
+            --region us-east-1
+
       - name: Verify deployed Batch image
         env:
           EXPECTED_TAG: ${{ github.sha }}
