@@ -9,24 +9,30 @@ from arxiv_pipeline.api.models import Citation
 class BedrockKnowledgeBaseService:
     def __init__(self) -> None:
         self.region = os.getenv("AWS_REGION", "us-east-1")
+
         self.knowledge_base_id = os.getenv(
             "BEDROCK_KNOWLEDGE_BASE_ID",
             "L5V7IRHDAG",
         )
+
+        # Optional now.
+        # MCP retrieval does not require a generative model.
         self.model_id = os.getenv("BEDROCK_MODEL_ID")
 
-        if not self.model_id:
-            raise ValueError(
-                "BEDROCK_MODEL_ID environment variable is required."
-            )
-
+        # Used for Knowledge Base retrieval.
         self.agent_runtime = boto3.client(
             "bedrock-agent-runtime",
             region_name=self.region,
         )
-        self.bedrock_runtime = boto3.client(
-            "bedrock-runtime",
-            region_name=self.region,
+
+        # Only create the generative Bedrock client if a model is configured.
+        self.bedrock_runtime = (
+            boto3.client(
+                "bedrock-runtime",
+                region_name=self.region,
+            )
+            if self.model_id
+            else None
         )
 
     def retrieve(
@@ -34,6 +40,9 @@ class BedrockKnowledgeBaseService:
         question: str,
         number_of_results: int,
     ) -> list[dict[str, Any]]:
+        """
+        Retrieve semantically relevant chunks from the Bedrock Knowledge Base.
+        """
         response = self.agent_runtime.retrieve(
             knowledgeBaseId=self.knowledge_base_id,
             retrievalQuery={
@@ -50,6 +59,9 @@ class BedrockKnowledgeBaseService:
 
     @staticmethod
     def _extract_text(result: dict[str, Any]) -> str:
+        """
+        Extract text content from one Bedrock retrieval result.
+        """
         content = result.get("content", {})
 
         if "text" in content:
@@ -61,6 +73,9 @@ class BedrockKnowledgeBaseService:
     def _extract_source_uri(
         result: dict[str, Any],
     ) -> str | None:
+        """
+        Extract the original source URI from a Bedrock retrieval result.
+        """
         location = result.get("location", {})
 
         s3_location = location.get("s3Location")
@@ -77,6 +92,9 @@ class BedrockKnowledgeBaseService:
         self,
         retrieval_results: list[dict[str, Any]],
     ) -> str:
+        """
+        Convert retrieval results into context for an LLM prompt.
+        """
         context_sections: list[str] = []
 
         for index, result in enumerate(
@@ -87,9 +105,7 @@ class BedrockKnowledgeBaseService:
             source_uri = self._extract_source_uri(result)
 
             context_sections.append(
-                f"[Source {index}]\n"
-                f"URI: {source_uri or 'unknown'}\n"
-                f"{text}"
+                f"[Source {index}]\n" f"URI: {source_uri or 'unknown'}\n" f"{text}"
             )
 
         return "\n\n".join(context_sections)
@@ -99,6 +115,14 @@ class BedrockKnowledgeBaseService:
         question: str,
         retrieval_results: list[dict[str, Any]],
     ) -> str:
+        """
+        Generate a final answer using a configured Bedrock foundation model.
+
+        This is optional and is not required by the MCP retrieval path.
+        """
+        if not self.model_id or self.bedrock_runtime is None:
+            raise ValueError("BEDROCK_MODEL_ID is required for answer generation.")
+
         context = self._build_context(retrieval_results)
 
         prompt = (
@@ -134,21 +158,13 @@ class BedrockKnowledgeBaseService:
         )
 
         content_blocks = (
-            response.get("output", {})
-            .get("message", {})
-            .get("content", [])
+            response.get("output", {}).get("message", {}).get("content", [])
         )
 
-        answer_parts = [
-            block["text"]
-            for block in content_blocks
-            if "text" in block
-        ]
+        answer_parts = [block["text"] for block in content_blocks if "text" in block]
 
         if not answer_parts:
-            raise RuntimeError(
-                "Bedrock returned no text response."
-            )
+            raise RuntimeError("Bedrock returned no text response.")
 
         return "\n".join(answer_parts)
 
@@ -157,6 +173,11 @@ class BedrockKnowledgeBaseService:
         question: str,
         number_of_results: int,
     ) -> tuple[str, list[Citation]]:
+        """
+        Retrieve relevant chunks and optionally generate an answer.
+
+        This method is used by the existing FastAPI /ask endpoint.
+        """
         retrieval_results = self.retrieve(
             question=question,
             number_of_results=number_of_results,
@@ -164,8 +185,7 @@ class BedrockKnowledgeBaseService:
 
         if not retrieval_results:
             return (
-                "I could not find relevant information in the "
-                "arXiv Knowledge Base.",
+                "I could not find relevant information in the " "arXiv Knowledge Base.",
                 [],
             )
 

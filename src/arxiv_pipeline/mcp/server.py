@@ -1,0 +1,87 @@
+from functools import lru_cache
+from typing import Any
+
+from mcp.server import MCPServer
+
+from arxiv_pipeline.api.bedrock_service import (
+    BedrockKnowledgeBaseService,
+)
+from arxiv_pipeline.mcp.models import (
+    PaperSearchResult,
+    SearchPapersResponse,
+)
+
+server = MCPServer(
+    name="arxiv-research-mcp",
+)
+
+
+@lru_cache
+def get_bedrock_service() -> BedrockKnowledgeBaseService:
+    return BedrockKnowledgeBaseService()
+
+
+def normalize_result(
+    result: dict[str, Any],
+) -> PaperSearchResult:
+    service = get_bedrock_service()
+    metadata = result.get("metadata", {})
+
+    return PaperSearchResult(
+        paper_id=metadata.get("paper_id"),
+        archive_id=metadata.get("archive_id"),
+        year=metadata.get("target_year"),
+        month=metadata.get("target_month"),
+        text=service._extract_text(result),
+        source_uri=service._extract_source_uri(result),
+        score=result.get("score"),
+    )
+
+
+@server.tool()
+def search_papers(
+    query: str,
+    top_k: int = 5,
+) -> SearchPapersResponse:
+    """
+    Search the arXiv research paper Knowledge Base.
+
+    Args:
+        query: Natural-language search query.
+        top_k: Number of semantic search results to return.
+
+    Returns:
+        Relevant paper passages together with metadata,
+        source locations, and retrieval scores.
+    """
+
+    query = query.strip()
+
+    if not query:
+        raise ValueError("query must not be empty")
+
+    if top_k < 1 or top_k > 20:
+        raise ValueError("top_k must be between 1 and 20")
+
+    service = get_bedrock_service()
+
+    retrieval_results = service.retrieve(
+        question=query,
+        number_of_results=top_k,
+    )
+
+    results = [normalize_result(result) for result in retrieval_results]
+
+    return SearchPapersResponse(
+        query=query,
+        result_count=len(results),
+        results=results,
+    )
+
+
+if __name__ == "__main__":
+    server.run(
+        transport="streamable-http",
+        stateless_http=True,
+        json_response=True,
+    )
