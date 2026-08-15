@@ -488,3 +488,203 @@ Immediate next step:
 9. Add observability and final acceptance tests.
 
 Do not start a full arXiv June backfill. The corpus remains intentionally frozen while the product layer is completed.
+
+---
+
+# 15. Hosted AgentCore MCP Milestone - 2026-08-15
+
+The MCP server is now deployed and working on Amazon Bedrock AgentCore Runtime.
+
+## AgentCore Runtime
+
+Runtime name:
+
+arxiv_mcp_dev
+
+Runtime ID:
+
+arxiv_mcp_dev-gZXNL0AOF2
+
+Runtime ARN:
+
+arn:aws:bedrock-agentcore:us-east-1:559050237716:runtime/arxiv_mcp_dev-gZXNL0AOF2
+
+Runtime version:
+
+1
+
+Runtime status:
+
+READY
+
+## MCP ECR Repository
+
+Repository:
+
+arxiv-mcp-dev
+
+Repository URI:
+
+559050237716.dkr.ecr.us-east-1.amazonaws.com/arxiv-mcp-dev
+
+Repository settings:
+
+- immutable image tags
+- scan on push enabled
+- AES256 encryption
+
+Current MCP image tag:
+
+09924642cbc3ce4504266db50ea243fbb9fd06ce
+
+Current image digest:
+
+sha256:d6fc6cc794cf8dc14ffd5e3a33f530659280703e298a1f5d5f544c233debeff3
+
+Architecture:
+
+linux/arm64
+
+A Docker provenance/attestation manifest issue was discovered during the first ECR push.
+
+The first push registered only an in-toto/SLSA provenance artifact instead of the runnable container manifest.
+
+The image was rebuilt and pushed successfully using:
+
+docker buildx build
+--platform linux/arm64
+--provenance=false
+--push
+
+The final ECR image is an active runnable Docker manifest.
+
+## AgentCore Execution Identity
+
+Execution role:
+
+arn:aws:iam::559050237716:role/arxiv-agentcore-runtime-dev
+
+The trust policy is restricted to:
+
+- bedrock-agentcore.amazonaws.com
+- AWS account 559050237716
+- AgentCore resources in us-east-1
+
+The runtime permission policy is intended to provide least-privilege access for:
+
+- pulling the MCP image from arxiv-mcp-dev
+- Bedrock Knowledge Base retrieval
+- runtime logging
+
+The MCP service does not currently require bedrock:InvokeModel because search_papers performs Knowledge Base retrieval only.
+
+## Hosted MCP Validation
+
+The AgentCore Runtime successfully passed MCP initialization.
+
+Hosted flow proven:
+
+AWS CLI
+→ AgentCore Runtime
+→ arxiv-research-mcp
+→ MCP initialize
+→ HTTP 200
+
+The hosted MCP server successfully advertised:
+
+search_papers
+
+through MCP tools/list.
+
+The exposed tool schema includes:
+
+Input:
+
+- query
+- top_k
+
+Output:
+
+- query
+- result_count
+- results
+  - paper_id
+  - archive_id
+  - year
+  - month
+  - text
+  - source_uri
+  - score
+
+## Full Hosted Retrieval Test
+
+A real MCP tools/call request was executed against the AgentCore-hosted search_papers tool.
+
+Test query:
+
+transformer attention
+
+top_k:
+
+3
+
+The hosted MCP server successfully returned three real arXiv Knowledge Base results.
+
+This proves the complete hosted path:
+
+AgentCore Runtime
+→ MCP server
+→ search_papers
+→ BedrockKnowledgeBaseService
+→ Amazon Bedrock Knowledge Base
+→ real arXiv passages
+→ typed MCP response
+
+The core hosted MCP deployment is therefore working end-to-end.
+
+## Current Development Branch
+
+New development is no longer performed directly on main.
+
+Current branch:
+
+feature/agentcore-runtime
+
+Target development workflow:
+
+feature branch
+→ tests
+→ push
+→ Pull Request
+→ CI
+→ merge to main
+→ environment promotion
+
+Do not merge the AgentCore feature into main yet.
+
+## Immediate Next Step
+
+Add secure external client access.
+
+Target:
+
+Claude / ChatGPT
+→ authenticated remote MCP connection
+→ AgentCore Runtime
+→ search_papers
+→ Bedrock Knowledge Base
+
+Next work:
+
+1. Determine the production authentication model for AgentCore MCP clients.
+2. Configure client-compatible authentication.
+3. Connect Claude to the hosted MCP server.
+4. Test real search_papers tool use from Claude.
+5. Connect ChatGPT to the hosted MCP server.
+6. Test real search_papers tool use from ChatGPT.
+7. Add AgentCore observability and error handling.
+8. Add MCP CI/CD deployment automation.
+9. Add dev/staging/prod promotion.
+10. Add integration, E2E, smoke, load, security, and rollback testing.
+
+The June arXiv corpus remains intentionally frozen while the product and production layers are completed.
