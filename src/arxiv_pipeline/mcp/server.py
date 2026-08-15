@@ -82,6 +82,8 @@ def search_papers(
 if __name__ == "__main__":
     server.run(
         transport="streamable-http",
+        host="0.0.0.0",
+        port=8000,
         stateless_http=True,
         json_response=True,
     )
