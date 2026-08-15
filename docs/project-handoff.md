@@ -426,3 +426,65 @@ Before deployment:
 8. Add authentication.
 9. Connect external MCP client.
 10. Add observability and production acceptance tests.
+
+---
+
+# 14. AgentCore Container Compatibility Milestone - 2026-08-14
+
+The MCP service has now been prepared and validated for Amazon Bedrock AgentCore Runtime.
+
+Changes completed:
+
+- Added dedicated Dockerfile.mcp
+- MCP server now binds to 0.0.0.0
+- MCP server listens on port 8000
+- MCP endpoint remains /mcp
+- MCP transport remains Streamable HTTP
+- MCP runtime remains stateless with JSON responses
+
+A dedicated ARM64 MCP container image was built successfully.
+
+Verification:
+
+- docker image architecture: arm64
+- container started successfully
+- Uvicorn listened on http://0.0.0.0:8000
+- StreamableHTTP session manager started successfully
+
+Automated validation:
+
+- 34 tests passing
+- Ruff clean
+- GitHub Actions CI run 31856229537 completed successfully
+
+Latest production checkpoint:
+
+Local MCP retrieval and container compatibility are complete.
+
+Current flow proven:
+
+MCP Client
+→ search_papers
+→ Bedrock Knowledge Base
+→ typed paper search results
+
+AgentCore container contract proven locally:
+
+Dockerfile.mcp
+→ linux/arm64
+→ 0.0.0.0:8000
+→ /mcp
+
+Immediate next step:
+
+1. Create a dedicated ECR repository for the MCP image.
+2. Push the ARM64 MCP image.
+3. Create a least-privilege AgentCore Runtime execution IAM role.
+4. Grant the runtime permission to retrieve from Bedrock Knowledge Base L5V7IRHDAG.
+5. Create the AgentCore Runtime.
+6. Invoke the hosted MCP endpoint.
+7. Add production authentication.
+8. Connect an external MCP client.
+9. Add observability and final acceptance tests.
+
+Do not start a full arXiv June backfill. The corpus remains intentionally frozen while the product layer is completed.
