@@ -336,3 +336,93 @@ Explain AWS and code concepts in beginner-friendly language while building.
 
 The user wants to understand the project well enough to explain its
 architecture and engineering decisions in interviews.
+
+---
+
+# 12. MCP Milestone - 2026-08-14
+
+The previously stashed MCP work has been safely restored and committed.
+
+Git commit:
+
+14aac25 - Add typed MCP paper search integration
+
+Implemented:
+
+- MCP dependency added to requirements-api.txt
+- Bedrock retrieval works without requiring BEDROCK_MODEL_ID
+- MCP server created at src/arxiv_pipeline/mcp/server.py
+- search_papers MCP tool implemented
+- PaperSearchResult Pydantic model
+- SearchPapersResponse Pydantic model
+- raw Bedrock metadata removed from the public MCP response
+- query validation
+- top_k validation
+- MCP unit tests added
+
+Current automated test suite:
+
+34 tests passing.
+
+A real local MCP integration test was completed successfully.
+
+Live flow proven:
+
+MCP Client
+→ Streamable HTTP MCP server
+→ search_papers
+→ BedrockKnowledgeBaseService.retrieve()
+→ Amazon Bedrock Knowledge Base
+→ real arXiv paper passages
+→ typed MCP response
+
+Test query:
+
+transformer attention
+
+top_k:
+
+3
+
+Real results were returned with:
+
+- paper_id
+- archive_id
+- year
+- month
+- text
+- source_uri
+- retrieval score
+
+No raw Bedrock metadata was exposed.
+
+GitHub Actions CI also passed after this MCP commit.
+
+---
+
+# 13. Current Immediate Next Step
+
+Begin production MCP hosting using Amazon Bedrock AgentCore Runtime.
+
+Target architecture:
+
+ChatGPT / Claude / MCP client
+→ authenticated MCP connection
+→ Amazon Bedrock AgentCore Runtime
+→ arxiv-research-mcp
+→ search_papers
+→ Amazon Bedrock Knowledge Base
+→ arXiv corpus
+
+Before deployment:
+
+1. Verify AgentCore Runtime service requirements.
+2. Adapt MCP server binding for AgentCore.
+3. Add production container/deployment configuration.
+4. Create AgentCore IAM execution role.
+5. Give runtime least-privilege access to Bedrock KB retrieval.
+6. Deploy Runtime.
+7. Invoke deployed MCP server.
+8. Add authentication.
+9. Connect external MCP client.
+10. Add observability and production acceptance tests.
