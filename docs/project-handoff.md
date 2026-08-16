@@ -688,3 +688,200 @@ Next work:
 10. Add integration, E2E, smoke, load, security, and rollback testing.
 
 The June arXiv corpus remains intentionally frozen while the product and production layers are completed.
+
+---
+
+# 16. ChatGPT MCP Integration Milestone - 2026-08-15
+
+The AgentCore-hosted MCP server is now successfully connected to ChatGPT through OAuth.
+
+## Cognito Authentication
+
+Created Cognito resources for secure external MCP access:
+
+User pool:
+
+us-east-1_7iSH7E7pu
+
+User pool name:
+
+arxiv-mcp-dev-users
+
+Cognito domain:
+
+arxiv-mcp-dev-559050237716
+
+Managed Login status:
+
+ACTIVE
+
+Created a development test user:
+
+mcp-dev-user
+
+Verified:
+
+- Status: CONFIRMED
+- Enabled: true
+
+Created a terminal test OAuth client and confirmed Cognito can issue:
+
+- access token
+- ID token
+- refresh token
+
+AgentCore Runtime was updated with a custom JWT authorizer.
+
+JWT validation was tested directly:
+
+Unauthenticated request:
+
+401 Unauthorized
+
+Authenticated Cognito JWT request:
+
+HTTP 200
+
+This proves AgentCore rejects requests without authentication and accepts valid Cognito JWTs.
+
+## ChatGPT OAuth Client
+
+Created a dedicated Cognito OAuth client for ChatGPT:
+
+Client name:
+
+arxiv-mcp-chatgpt-dev
+
+Client ID:
+
+ce6d0h8gdtkandm23f5gdv176
+
+OAuth flow:
+
+Authorization Code
+
+Registered ChatGPT callback:
+
+https://chatgpt.com/connector/oauth/CFrLe6qZhILm
+
+Scopes:
+
+- openid
+- email
+- profile
+
+No client secret is used.
+
+A Cognito Managed Login branding resource was created for this client using Cognito-provided defaults.
+
+A Cognito resource server was also created using the exact AgentCore invocation URI as the OAuth resource identifier.
+
+## AgentCore OAuth Configuration
+
+AgentCore Runtime version:
+
+3
+
+Runtime status:
+
+READY
+
+Allowed Cognito clients include:
+
+- terminal development client
+- ChatGPT OAuth client
+
+ChatGPT successfully discovered the OAuth metadata exposed by AgentCore and authenticated through Cognito.
+
+## ChatGPT MCP Tool Discovery
+
+ChatGPT successfully connected to:
+
+arXiv Research Assistant
+
+and discovered the MCP action:
+
+search_papers
+
+The action schema exposed:
+
+Input:
+
+- query
+- top_k
+
+Output:
+
+- query
+- result_count
+- paper results
+
+## Full ChatGPT End-to-End Test
+
+A real ChatGPT conversation invoked the MCP tool using:
+
+query:
+
+transformer attention
+
+top_k:
+
+3
+
+Returned results:
+
+1. paper_id 2606.04032
+2. paper_id 2606.00111
+3. paper_id 2606.00892
+
+The returned retrieval scores matched the previously validated direct MCP / AgentCore results.
+
+This proves the complete user-facing path:
+
+User
+→ ChatGPT
+→ Cognito OAuth
+→ AgentCore Runtime
+→ MCP server
+→ search_papers
+→ Amazon Bedrock Knowledge Base
+→ arXiv corpus
+→ ChatGPT response
+
+ChatGPT MCP integration is now functionally complete for the current V1 backend.
+
+## Current MCP Status
+
+Completed:
+
+- local MCP server
+- search_papers tool
+- typed response models
+- unit tests
+- local real Bedrock retrieval
+- ARM64 MCP container
+- ECR image
+- AgentCore Runtime
+- IAM execution role
+- least-privilege Bedrock retrieval permission
+- Cognito authentication
+- AgentCore JWT validation
+- OAuth resource configuration
+- ChatGPT OAuth integration
+- ChatGPT tool discovery
+- real ChatGPT search_papers invocation
+
+Remaining MCP/product work:
+
+1. research synthesis / cited-answer layer
+2. improved result ranking and deduplication
+3. robust production error handling and retry behavior
+4. observability and SLOs
+5. MCP deployment automation in CI/CD
+6. dev/staging/prod promotion
+7. integration / E2E / smoke / load / security testing
+8. rollback strategy
+9. production runbooks
+10. customer-facing web product for V1
+
+The June corpus remains intentionally frozen while the V1 product layer is built.
