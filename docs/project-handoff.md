@@ -885,3 +885,52 @@ Remaining MCP/product work:
 10. customer-facing web product for V1
 
 The June corpus remains intentionally frozen while the V1 product layer is built.
+
+## Synthesis API citation refactor milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Commit:
+`75d47fc` — `refactor synthesis citations with stable paper ids`
+
+Changes:
+- Replaced raw API citation metadata with product-facing `ResearchCitation`.
+- Citation fields now include:
+  - `paper_id`
+  - `archive_id`
+  - `year`
+  - `month`
+  - `source_uri`
+  - `passage`
+  - `score`
+- Removed direct exposure of Bedrock internal metadata from `/ask`.
+- Normalized Bedrock numeric metadata such as `2026.0` and `6.0` to integer year/month values.
+- Synthesis context now identifies sources using stable paper IDs:
+  - `[Paper 2606.04032]`
+- Prompt now instructs the LLM to cite research claims using stable paper IDs such as:
+  - `[2606.04032]`
+  instead of generic `[Source 1]`.
+- Added API tests for:
+  - successful `/ask`
+  - request validation
+  - Bedrock ClientError handling
+  - missing model configuration
+- Added Bedrock service tests for:
+  - citation normalization
+  - missing `paper_id`
+  - paper-ID context generation
+
+Validation:
+- `pytest -q` → 41 passed
+- Ruff checks passed
+- Changes pushed to `origin/feature/agentcore-runtime`
+
+Next step:
+Run the synthesis path against a real Bedrock LLM and verify:
+
+Question
+→ Bedrock KB retrieval
+→ paper-ID grounded context
+→ Bedrock LLM answer
+→ inline citations like `[2606.04032]`
+→ structured `ResearchCitation` response
