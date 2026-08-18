@@ -56,6 +56,9 @@ def test_normalize_result_returns_typed_model_without_raw_metadata():
     assert normalized.year == 2026
     assert normalized.month == 6
     assert normalized.score == 0.91
+    assert normalized.arxiv_url == (
+        "https://arxiv.org/abs/2606.12345"
+    )
 
     dumped = normalized.model_dump()
 

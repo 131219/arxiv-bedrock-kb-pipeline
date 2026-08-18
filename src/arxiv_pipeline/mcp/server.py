@@ -27,12 +27,18 @@ def normalize_result(
     service = get_bedrock_service()
     metadata = result.get("metadata", {})
 
+    paper_id = metadata.get("paper_id")
+
+    if not paper_id:
+        raise ValueError("retrieval result is missing paper_id")
+
     return PaperSearchResult(
-        paper_id=metadata.get("paper_id"),
+        paper_id=paper_id,
         archive_id=metadata.get("archive_id"),
         year=metadata.get("target_year"),
         month=metadata.get("target_month"),
         text=service._extract_text(result),
+        arxiv_url=f"https://arxiv.org/abs/{paper_id}",
         source_uri=service._extract_source_uri(result),
         score=result.get("score"),
     )
