@@ -982,3 +982,52 @@ Current checkpoint:
 
 Next recommended step:
 Continue V1 product work from the current ChatGPT + MCP architecture, focusing only on required user-facing improvements rather than unnecessary infrastructure expansion.
+
+## Live AgentCore MCP V4 validation milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Deployment:
+- MCP image built from commit:
+  `0a81ac1e2ef8aced76712996bf53b2e36bf97c01`
+- ECR repository:
+  `arxiv-mcp-dev`
+- Image digest:
+  `sha256:fa44c47fd8262a65af5cb926f570138ae28c3074c1317c092c2a594c30850d0e`
+- AgentCore runtime:
+  `arxiv_mcp_dev-gZXNL0AOF2`
+- Runtime version:
+  `4`
+- Runtime status:
+  `READY`
+
+Live ChatGPT validation:
+- ChatGPT successfully called the connected `arXiv Research Assistant`.
+- Query requested 5 papers about transformer attention.
+- MCP returned exactly 5 results.
+- All 5 returned papers were unique after the new paper-ID deduplication logic.
+- Each result exposed a public `arxiv_url`.
+- ChatGPT successfully rendered working arXiv links for all papers.
+
+Validated live architecture:
+
+User
+→ ChatGPT
+→ Cognito OAuth/JWT
+→ AgentCore Runtime v4
+→ MCP `search_papers`
+→ Bedrock Knowledge Base
+→ unique research papers
+→ ChatGPT response
+
+Current MCP result behavior:
+- searches the full set of papers currently indexed in the KB
+- retrieves extra candidate chunks internally
+- deduplicates by `paper_id`
+- returns requested number of unique papers when enough candidates exist
+- exposes both relevant passage and public arXiv URL
+
+Current V1 direction:
+- Keep ChatGPT as the synthesis/reasoning LLM.
+- Do not add a separate Bedrock generation LLM for the ChatGPT product path.
+- Next product goal is to make research questions produce consistent multi-paper synthesized answers with inline paper citations, rather than only lists of search results.
