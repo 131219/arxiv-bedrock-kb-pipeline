@@ -934,3 +934,51 @@ Question
 → Bedrock LLM answer
 → inline citations like `[2606.04032]`
 → structured `ResearchCitation` response
+
+## MCP retrieval deduplication milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Changes:
+- Updated `search_papers(top_k=N)` so `top_k` now means unique papers, not raw Bedrock chunks.
+- MCP now retrieves extra candidate chunks internally:
+  - `candidate_count = min(top_k * 3, 20)`
+- Results are deduplicated by `paper_id`.
+- For duplicate chunks from the same paper, the first/highest-ranked Bedrock result is kept.
+- Search stops once the requested number of unique papers is collected.
+- No month/year filter is applied; the product intentionally searches all papers currently indexed in the Bedrock Knowledge Base.
+
+Validation:
+- Added unit coverage for duplicate-paper removal.
+- `pytest -q tests/unit/test_mcp_server.py` → 7 passed.
+- Full test suite → 42 passed.
+- Ruff checks passed.
+- Real Bedrock validation with query `transformer attention` returned 5 unique paper IDs:
+  - `2606.04032`
+  - `2606.00111`
+  - `2606.00892`
+  - `2606.01601`
+  - `2606.00077`
+
+Corpus clarification:
+- The KB currently contains papers beyond June 2026, including July test/ingested papers such as `2607.*`.
+- This is acceptable for the current product direction.
+- Search should use all papers currently present in the KB rather than enforcing a June-only filter.
+
+Cost checkpoint:
+- August 2026 month-to-date AWS cost observed: about `$1.04`.
+- Main AgentCore/KB cost driver was Knowledge Base storage.
+- Observed retrieval usage:
+  - 6 queries → `$0.006`
+  - roughly `$0.001/query` at the observed development usage level.
+- Current product path does not add a second Bedrock generation LLM.
+- ChatGPT remains the synthesis/reasoning layer:
+  User → ChatGPT → Cognito → AgentCore Runtime → MCP → Bedrock KB → results → ChatGPT synthesis
+
+Current checkpoint:
+- Retrieval relevance looks good across transformer attention, RAG, GNN, hallucination, and diffusion queries.
+- Duplicate-paper issue is fixed.
+- Do not spend more time on month/year filtering or extra retrieval tuning unless evidence shows it is needed.
+
+Next recommended step:
+Continue V1 product work from the current ChatGPT + MCP architecture, focusing only on required user-facing improvements rather than unnecessary infrastructure expansion.
