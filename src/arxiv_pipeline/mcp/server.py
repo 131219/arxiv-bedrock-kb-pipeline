@@ -65,12 +65,27 @@ def search_papers(
 
     service = get_bedrock_service()
 
+    candidate_count = min(top_k * 3, 20)
+
     retrieval_results = service.retrieve(
         question=query,
-        number_of_results=top_k,
+        number_of_results=candidate_count,
     )
 
-    results = [normalize_result(result) for result in retrieval_results]
+    results: list[PaperSearchResult] = []
+    seen_paper_ids: set[str] = set()
+
+    for result in retrieval_results:
+        normalized = normalize_result(result)
+
+        if normalized.paper_id in seen_paper_ids:
+            continue
+
+        seen_paper_ids.add(normalized.paper_id)
+        results.append(normalized)
+
+        if len(results) == top_k:
+            break
 
     return SearchPapersResponse(
         query=query,
