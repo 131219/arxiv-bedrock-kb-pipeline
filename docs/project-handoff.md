@@ -1031,3 +1031,29 @@ Current V1 direction:
 - Keep ChatGPT as the synthesis/reasoning LLM.
 - Do not add a separate Bedrock generation LLM for the ChatGPT product path.
 - Next product goal is to make research questions produce consistent multi-paper synthesized answers with inline paper citations, rather than only lists of search results.
+
+## Live multi-paper research synthesis validation
+
+Validated through the deployed ChatGPT `arXiv Research Assistant`.
+
+Test question:
+"What are the main approaches researchers are using to improve transformer attention efficiency?"
+
+Observed behavior:
+- ChatGPT called MCP `search_papers`.
+- MCP retrieved relevant evidence from the Bedrock Knowledge Base.
+- ChatGPT synthesized findings across multiple papers rather than only listing search results.
+- The response grouped findings into research themes including sparse attention, linear/low-rank attention, I/O-efficient attention, KV-cache optimization, and hardware-aware inference.
+- Major claims were supported with arXiv paper IDs and public arXiv links.
+
+Conclusion:
+- Multi-paper research synthesis is already functional in the current ChatGPT-based architecture.
+- Do not build a second synthesis LLM for this path.
+- ChatGPT remains the reasoning/synthesis layer.
+- Future work should focus on product distribution, user testing, UX, and production hardening rather than duplicating synthesis functionality.
+
+External testing direction:
+- Current remote MCP backend can support beta testers.
+- Tester access will require an intentional Cognito/account distribution strategy.
+- Public ChatGPT distribution can later use OpenAI's app/plugin submission flow.
+- A standalone web UI remains an option for broader product testing.
