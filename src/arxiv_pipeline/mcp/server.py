@@ -10,6 +10,7 @@ from arxiv_pipeline.mcp.models import (
     PaperSearchResult,
     SearchPapersResponse,
 )
+from arxiv_pipeline.retrieval.service import PaperRetrievalService
 
 server = MCPServer(
     name="arxiv-research-mcp",
@@ -19,6 +20,13 @@ server = MCPServer(
 @lru_cache
 def get_bedrock_service() -> BedrockKnowledgeBaseService:
     return BedrockKnowledgeBaseService()
+
+
+@lru_cache
+def get_retrieval_service() -> PaperRetrievalService:
+    return PaperRetrievalService(
+        backend=get_bedrock_service(),
+    )
 
 
 def normalize_result(
@@ -69,29 +77,26 @@ def search_papers(
     if top_k < 1 or top_k > 20:
         raise ValueError("top_k must be between 1 and 20")
 
-    service = get_bedrock_service()
+    service = get_retrieval_service()
 
-    candidate_count = min(top_k * 3, 20)
-
-    retrieval_results = service.retrieve(
-        question=query,
-        number_of_results=candidate_count,
+    retrieved_papers = service.search(
+        query=query,
+        max_papers=top_k,
     )
 
-    results: list[PaperSearchResult] = []
-    seen_paper_ids: set[str] = set()
-
-    for result in retrieval_results:
-        normalized = normalize_result(result)
-
-        if normalized.paper_id in seen_paper_ids:
-            continue
-
-        seen_paper_ids.add(normalized.paper_id)
-        results.append(normalized)
-
-        if len(results) == top_k:
-            break
+    results = [
+        PaperSearchResult(
+            paper_id=paper.paper_id,
+            archive_id=paper.archive_id,
+            year=paper.year,
+            month=paper.month,
+            text=paper.passage,
+            arxiv_url=paper.arxiv_url,
+            source_uri=paper.source_uri,
+            score=paper.score,
+        )
+        for paper in retrieved_papers
+    ]
 
     return SearchPapersResponse(
         query=query,

@@ -1159,3 +1159,348 @@ that interface initially.
 Begin with a failing service-level test for candidate over-fetching,
 paper-ID deduplication, rank preservation, and unique-paper limiting. Do not
 implement the website endpoint or synthesis path during this extraction.
+
+---
+
+## Milestone 2 retrieval extraction continuation checkpoint - 2026-08-30
+
+### Active milestone
+
+Extract the existing retrieval orchestration from the MCP adapter into a
+typed shared `PaperRetrievalService` without changing public MCP behavior.
+
+This milestone is in progress. It is not complete.
+
+### Completed and committed state
+
+- AgentCore/MCP feature PR `#1` was merged into `main` at commit
+  `7a73184f54d1011e22c2c775a47fd4cef6b29d8b`.
+- The backend-first website roadmap was committed as `e81944b`.
+- The target V1 website API contract was approved, recorded at
+  `docs/website-api-contract.md`, committed as `bc1f261`, and pushed to
+  `origin/feature/website-api-contract`.
+- The approved contract is frozen in scope. The website endpoint does not
+  exist yet.
+- The current MCP retrieval implementation was inspected and the smallest
+  extraction boundary was approved.
+
+### Existing implementation that remains unchanged
+
+`src/arxiv_pipeline/mcp/server.py` still owns all current MCP retrieval
+orchestration:
+
+- MCP query and `top_k` validation
+- candidate over-fetching with `min(top_k * 3, 20)`
+- calling `BedrockKnowledgeBaseService.retrieve()`
+- raw Bedrock result normalization
+- paper-ID deduplication
+- rank preservation and unique-paper limiting
+- construction of `SearchPapersResponse`
+
+`src/arxiv_pipeline/mcp/models.py` still owns the public MCP
+`PaperSearchResult` and `SearchPapersResponse` transport models.
+
+`src/arxiv_pipeline/api/bedrock_service.py` still provides the existing raw
+Knowledge Base `retrieve()` method and the separate experimental `/ask`
+synthesis path. It was not modified during the extraction work.
+
+### Partially implemented, uncommitted work
+
+The following files are new and untracked:
+
+- `src/arxiv_pipeline/retrieval/__init__.py`
+  - contains only the shared retrieval package docstring
+- `src/arxiv_pipeline/retrieval/models.py`
+  - adds the transport-neutral Pydantic `RetrievedPaper` model
+  - fields: `paper_id`, `archive_id`, `year`, `month`, `passage`,
+    `arxiv_url`, `source_uri`, and `score`
+- `src/arxiv_pipeline/retrieval/service.py`
+  - adds the structural `RetrievalBackend` Protocol
+  - Protocol method:
+    `retrieve(question, number_of_results) -> list[dict[str, Any]]`
+  - adds the `PaperRetrievalService` constructor accepting that Protocol
+  - `PaperRetrievalService.search()` is intentionally incomplete and
+    currently raises `NotImplementedError`
+- `tests/unit/test_retrieval_service.py`
+  - adds the first service-level TDD test
+  - requests 3 unique papers
+  - expects 9 candidate chunks to be requested
+  - expects duplicate paper IDs to be removed
+  - expects original Bedrock ranking to be preserved
+  - expects the first/highest-ranked duplicate passage to be retained
+  - expects typed `RetrievedPaper` results
+
+No retrieval file or test above is staged, committed, or pushed.
+
+This handoff checkpoint is also an unstaged modification. Do not commit it
+automatically.
+
+### Design decisions
+
+- Use a small `RetrievalBackend` Protocol instead of depending directly on
+  the legacy `BedrockKnowledgeBaseService` type. Python structural typing
+  lets the existing service satisfy the interface initially without
+  inheritance or immediate legacy refactoring.
+- Keep shared retrieval models separate from MCP transport models. The
+  internal model uses `passage`; the MCP adapter will later map it to its
+  existing public `text` field.
+- Keep `source_uri` and `score` available internally to preserve current MCP
+  compatibility. The website V1 adapter must not expose them.
+- The shared service should own candidate over-fetching, raw-result
+  normalization, paper-ID deduplication, rank preservation, and unique-paper
+  limiting.
+- MCP and website adapters should continue to own their public parameter
+  names, validation limits, response models, and error translation.
+- Do not refactor synthesis, `/ask`, boto3 client construction, AWS timeouts,
+  or retry configuration in the first behavior-preserving extraction step.
+
+Rejected boundaries:
+
+- moving only result normalization, because over-fetching and deduplication
+  would remain trapped in MCP
+- moving the entire MCP tool, because that would couple the shared layer to
+  MCP validation and response types
+- refactoring retrieval and synthesis together, because that violates the
+  approved milestone order and increases regression risk
+
+### Current validation state
+
+Before the uncommitted retrieval work, the stable suite had 42 passing tests
+and Ruff was clean.
+
+Current focused test:
+
+`python -m pytest -q tests/unit/test_retrieval_service.py`
+
+Result:
+
+- 1 failed in 0.08s
+- failure occurs at `PaperRetrievalService.search()`
+- exact cause: intentional `NotImplementedError`
+
+Current full suite:
+
+`python -m pytest -q`
+
+Result:
+
+- 42 passed
+- 1 failed
+- 5 existing PyMuPDF/SWIG deprecation warnings
+- completed in 1.19s
+- the only failure is the intentional retrieval-service red test
+
+Current lint check:
+
+`ruff check src/arxiv_pipeline/retrieval tests/unit/test_retrieval_service.py`
+
+Result:
+
+- all checks passed
+
+The new retrieval behavior has not passed a test yet. Do not describe the
+shared retrieval service as implemented or complete.
+
+### Git state at checkpoint
+
+Current branch:
+
+`feature/website-api-contract`
+
+Upstream:
+
+`origin/feature/website-api-contract`
+
+Current HEAD:
+
+`bc1f261` - `define website API contract`
+
+Before this checkpoint edit, Git reported exactly four untracked files:
+
+- `src/arxiv_pipeline/retrieval/__init__.py`
+- `src/arxiv_pipeline/retrieval/models.py`
+- `src/arxiv_pipeline/retrieval/service.py`
+- `tests/unit/test_retrieval_service.py`
+
+After this checkpoint edit, `docs/project-handoff.md` is additionally
+modified and unstaged. Nothing is staged. The retrieval work and checkpoint
+are not committed or pushed.
+
+Preserve the older `mcp-api-work-in-progress` Git stash. Do not blindly pop
+or delete it.
+
+### Do not change accidentally
+
+- Do not expand or implement beyond the approved V1 website API contract.
+- Do not implement the website endpoint, synthesis path, or frontend yet.
+- Do not modify the MCP public request or response schema during the first
+  extraction step.
+- Do not make the shared service depend directly on the legacy Bedrock
+  service type; retain the Protocol boundary.
+- Do not remove MCP `source_uri` or `score` compatibility during extraction.
+- Do not add a second generation model to the ChatGPT MCP path.
+- Do not start the frozen arXiv backfill or mutate AWS resources.
+- Do not modify `AGENTS.md`; no new permanent repository rule was established.
+
+### Exact next smallest implementation step
+
+Implement only enough of `PaperRetrievalService.search()` and private raw
+result normalization in `src/arxiv_pipeline/retrieval/service.py` to satisfy
+the existing failing test:
+
+1. compute `candidate_count = min(max_papers * 3, 20)`
+2. call `self._backend.retrieve()` with the query and candidate count
+3. normalize each raw result into `RetrievedPaper`
+4. require and normalize `paper_id`
+5. read passage text from `content.text`
+6. construct `https://arxiv.org/abs/{paper_id}`
+7. preserve optional archive, year, month, source URI, and score data
+8. deduplicate by `paper_id`, keeping the first/highest-ranked result
+9. preserve retrieval order
+10. stop after `max_papers` unique papers
+
+Do not modify `src/arxiv_pipeline/mcp/server.py` in this next step.
+
+Expected immediate result:
+
+- `python -m pytest -q tests/unit/test_retrieval_service.py` passes 1 test
+- `python -m pytest -q` passes 43 tests
+- Ruff remains clean
+
+Only after the service-level test is green should the MCP adapter be changed
+to delegate to the shared service, with existing MCP compatibility tests
+kept green.
+
+---
+
+## Milestone 2 shared retrieval extraction completed - 2026-08-30
+
+### Status
+
+Milestone 2 is complete in the current working tree.
+
+Reusable retrieval orchestration has been extracted from the MCP adapter into
+the shared `PaperRetrievalService`.
+
+Current flow:
+
+ChatGPT
+→ MCP `search_papers`
+→ `PaperRetrievalService`
+→ `BedrockKnowledgeBaseService.retrieve()`
+→ Amazon Bedrock Knowledge Base
+
+The future website API will reuse the same `PaperRetrievalService`.
+
+### Shared retrieval implementation
+
+New package:
+
+`src/arxiv_pipeline/retrieval/`
+
+It contains:
+
+- `RetrievedPaper`, a transport-neutral internal paper model
+- `RetrievalBackend`, a Protocol describing the retrieval dependency
+- `PaperRetrievalService`
+
+`PaperRetrievalService.search()` now owns:
+
+- candidate over-fetching with `min(max_papers * 3, 20)`
+- raw backend retrieval
+- Bedrock-result normalization
+- required `paper_id` validation
+- arXiv URL construction
+- deduplication by `paper_id`
+- retention of the first/highest-ranked duplicate passage
+- Bedrock rank-order preservation
+- unique-paper limiting
+
+The service depends on the `RetrievalBackend` Protocol rather than directly
+on the legacy `BedrockKnowledgeBaseService` type.
+
+### MCP integration
+
+`src/arxiv_pipeline/mcp/server.py` now delegates reusable retrieval behavior
+to `PaperRetrievalService`.
+
+MCP continues to own:
+
+- query validation
+- `top_k` naming and limits
+- MCP public response models
+- conversion of internal `passage` to MCP `text`
+
+The MCP public request and response schema did not change.
+
+Existing MCP `source_uri` and `score` compatibility is preserved.
+
+### Test isolation
+
+Both the cached Bedrock service and cached shared retrieval service are
+cleared between MCP unit tests to prevent dependency state leaking between
+tests.
+
+### Validation
+
+Shared retrieval focused test:
+
+`python -m pytest -q tests/unit/test_retrieval_service.py`
+
+Result:
+
+`1 passed`
+
+MCP focused suite:
+
+`python -m pytest -q tests/unit/test_mcp_server.py`
+
+Result:
+
+`8 passed`
+
+Full suite:
+
+`python -m pytest -q`
+
+Result:
+
+`44 passed, 5 warnings`
+
+The five warnings are existing PyMuPDF/SWIG deprecation warnings.
+
+Ruff validation across the changed MCP, retrieval, and test files:
+
+`All checks passed!`
+
+### Scope intentionally unchanged
+
+This milestone did not add or change:
+
+- website `/api/v1/research`
+- website synthesis
+- frontend
+- `/ask`
+- AWS infrastructure
+- AgentCore deployment
+- retrieval timeout/retry configuration
+- the frozen V1 website API contract
+- the frozen arXiv corpus
+
+Preserve the older `mcp-api-work-in-progress` Git stash.
+
+### Next milestone
+
+Harden the shared retrieval path before implementing the website endpoint.
+
+Next work:
+
+1. explicit connection/read timeout behavior
+2. bounded AWS retries
+3. typed retrieval exceptions
+4. safe throttling/unavailable-dependency handling
+5. malformed retrieval-result validation
+6. failure-path unit tests
+
+Do not begin website synthesis or frontend implementation until retrieval
+hardening is complete and validated.
