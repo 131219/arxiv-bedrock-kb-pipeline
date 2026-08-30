@@ -1139,6 +1139,23 @@ the MCP and website adapters.
 
 Immediate next step:
 
-Define the minimal website API request, success response, citation schema,
-validation rules, and public error contract before refactoring retrieval
-code or building frontend components.
+The target V1 public website API contract is approved at:
+
+`docs/website-api-contract.md`
+
+The contract defines the request, success response, citation invariants,
+authentication expectations, public error behavior, response headers,
+retry behavior, non-goals, acceptance criteria, and versioning policy.
+
+The website endpoint does not exist yet. Current retrieval orchestration
+remains inside the MCP adapter.
+
+Next, extract the existing MCP retrieval behavior into a typed shared
+`PaperRetrievalService`. The service should depend on a small
+retrieval backend Protocol rather than directly on the legacy
+`BedrockKnowledgeBaseService` type. The existing Bedrock service may satisfy
+that interface initially.
+
+Begin with a failing service-level test for candidate over-fetching,
+paper-ID deduplication, rank preservation, and unique-paper limiting. Do not
+implement the website endpoint or synthesis path during this extraction.
