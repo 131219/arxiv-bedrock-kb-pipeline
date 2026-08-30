@@ -105,6 +105,8 @@ def test_ask_rejects_retrieval_result_without_paper_id():
             number_of_results=5,
         )
 
+    service.generate_answer.assert_not_called()
+
 
 def test_build_context_uses_paper_id_for_citations():
     service = BedrockKnowledgeBaseService.__new__(

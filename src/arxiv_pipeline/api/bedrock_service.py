@@ -192,11 +192,6 @@ class BedrockKnowledgeBaseService:
                 [],
             )
 
-        answer = self.generate_answer(
-            question=question,
-            retrieval_results=retrieval_results,
-        )
-
         citations: list[ResearchCitation] = []
 
         for result in retrieval_results:
@@ -222,5 +217,10 @@ class BedrockKnowledgeBaseService:
                     score=result.get("score"),
                 )
             )
+
+        answer = self.generate_answer(
+            question=question,
+            retrieval_results=retrieval_results,
+        )
 
         return answer, citations
