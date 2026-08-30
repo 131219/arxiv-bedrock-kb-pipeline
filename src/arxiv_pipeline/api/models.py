@@ -14,13 +14,16 @@ class AskRequest(BaseModel):
     )
 
 
-class Citation(BaseModel):
+class ResearchCitation(BaseModel):
+    paper_id: str
+    archive_id: str | None = None
+    year: int | None = None
+    month: int | None = None
     source_uri: str | None = None
-    text: str
+    passage: str
     score: float | None = None
-    metadata: dict[str, object] = Field(default_factory=dict)
 
 
 class AskResponse(BaseModel):
     answer: str
-    citations: list[Citation]
+    citations: list[ResearchCitation]

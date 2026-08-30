@@ -56,6 +56,9 @@ def test_normalize_result_returns_typed_model_without_raw_metadata():
     assert normalized.year == 2026
     assert normalized.month == 6
     assert normalized.score == 0.91
+    assert normalized.arxiv_url == (
+        "https://arxiv.org/abs/2606.12345"
+    )
 
     dumped = normalized.model_dump()
 
@@ -99,7 +102,7 @@ def test_search_papers_returns_typed_response():
 
     service.retrieve.assert_called_once_with(
         question="transformer attention",
-        number_of_results=5,
+        number_of_results=15,
     )
 
 
@@ -137,3 +140,64 @@ def test_search_papers_rejects_invalid_top_k(top_k):
             query="graph neural networks",
             top_k=top_k,
         )
+
+
+def test_search_papers_deduplicates_by_paper_id():
+    service = MagicMock()
+
+    service.retrieve.return_value = [
+        {
+            "metadata": {
+                "paper_id": "2606.04032",
+            },
+            "score": 0.55,
+        },
+        {
+            "metadata": {
+                "paper_id": "2606.00111",
+            },
+            "score": 0.47,
+        },
+        {
+            "metadata": {
+                "paper_id": "2606.04032",
+            },
+            "score": 0.42,
+        },
+        {
+            "metadata": {
+                "paper_id": "2606.00892",
+            },
+            "score": 0.40,
+        },
+    ]
+
+    service._extract_text.return_value = "Retrieved passage."
+    service._extract_source_uri.return_value = None
+
+    with patch(
+        "arxiv_pipeline.mcp.server.get_bedrock_service",
+        return_value=service,
+    ):
+        response = search_papers(
+            query="transformer attention",
+            top_k=3,
+        )
+
+    assert response.result_count == 3
+
+    assert [
+        result.paper_id
+        for result in response.results
+    ] == [
+        "2606.04032",
+        "2606.00111",
+        "2606.00892",
+    ]
+
+    assert response.results[0].score == 0.55
+
+    service.retrieve.assert_called_once_with(
+        question="transformer attention",
+        number_of_results=9,
+    )

@@ -3,7 +3,7 @@ from typing import Any
 
 import boto3
 
-from arxiv_pipeline.api.models import Citation
+from arxiv_pipeline.api.models import ResearchCitation
 
 
 class BedrockKnowledgeBaseService:
@@ -97,15 +97,16 @@ class BedrockKnowledgeBaseService:
         """
         context_sections: list[str] = []
 
-        for index, result in enumerate(
-            retrieval_results,
-            start=1,
-        ):
+        for result in retrieval_results:
             text = self._extract_text(result)[:500]
             source_uri = self._extract_source_uri(result)
+            metadata = result.get("metadata", {})
+            paper_id = metadata.get("paper_id", "unknown")
 
             context_sections.append(
-                f"[Source {index}]\n" f"URI: {source_uri or 'unknown'}\n" f"{text}"
+                f"[Paper {paper_id}]\n"
+                f"URI: {source_uri or 'unknown'}\n"
+                f"{text}"
             )
 
         return "\n\n".join(context_sections)
@@ -130,9 +131,11 @@ class BedrockKnowledgeBaseService:
             "arXiv source passages.\n\n"
             "Rules:\n"
             "1. Do not invent facts not found in the sources.\n"
-            "2. When possible, cite sources as [Source 1], "
-            "[Source 2], and so on.\n"
-            "3. If the sources do not contain enough information, "
+            "2. Cite every research claim using the paper ID exactly "
+            "as shown in the sources, for example [2606.04032].\n"
+            "3. Do not cite papers that are not present in the "
+            "provided sources.\n"
+            "4. If the sources do not contain enough information, "
             "say that clearly.\n\n"
             f"Question:\n{question}\n\n"
             f"Sources:\n{context}"
@@ -172,7 +175,7 @@ class BedrockKnowledgeBaseService:
         self,
         question: str,
         number_of_results: int,
-    ) -> tuple[str, list[Citation]]:
+    ) -> tuple[str, list[ResearchCitation]]:
         """
         Retrieve relevant chunks and optionally generate an answer.
 
@@ -189,19 +192,35 @@ class BedrockKnowledgeBaseService:
                 [],
             )
 
+        citations: list[ResearchCitation] = []
+
+        for result in retrieval_results:
+            metadata = result.get("metadata", {})
+
+            paper_id = metadata.get("paper_id")
+            if not paper_id:
+                raise RuntimeError(
+                    "Retrieved Bedrock result is missing paper_id."
+                )
+
+            year = metadata.get("target_year")
+            month = metadata.get("target_month")
+
+            citations.append(
+                ResearchCitation(
+                    paper_id=str(paper_id),
+                    archive_id=metadata.get("archive_id"),
+                    year=int(year) if year is not None else None,
+                    month=int(month) if month is not None else None,
+                    source_uri=self._extract_source_uri(result),
+                    passage=self._extract_text(result),
+                    score=result.get("score"),
+                )
+            )
+
         answer = self.generate_answer(
             question=question,
             retrieval_results=retrieval_results,
         )
-
-        citations = [
-            Citation(
-                source_uri=self._extract_source_uri(result),
-                text=self._extract_text(result),
-                score=result.get("score"),
-                metadata=result.get("metadata", {}),
-            )
-            for result in retrieval_results
-        ]
 
         return answer, citations

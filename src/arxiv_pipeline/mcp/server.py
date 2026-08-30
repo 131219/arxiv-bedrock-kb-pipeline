@@ -27,12 +27,18 @@ def normalize_result(
     service = get_bedrock_service()
     metadata = result.get("metadata", {})
 
+    paper_id = metadata.get("paper_id")
+
+    if not paper_id:
+        raise ValueError("retrieval result is missing paper_id")
+
     return PaperSearchResult(
-        paper_id=metadata.get("paper_id"),
+        paper_id=paper_id,
         archive_id=metadata.get("archive_id"),
         year=metadata.get("target_year"),
         month=metadata.get("target_month"),
         text=service._extract_text(result),
+        arxiv_url=f"https://arxiv.org/abs/{paper_id}",
         source_uri=service._extract_source_uri(result),
         score=result.get("score"),
     )
@@ -65,12 +71,27 @@ def search_papers(
 
     service = get_bedrock_service()
 
+    candidate_count = min(top_k * 3, 20)
+
     retrieval_results = service.retrieve(
         question=query,
-        number_of_results=top_k,
+        number_of_results=candidate_count,
     )
 
-    results = [normalize_result(result) for result in retrieval_results]
+    results: list[PaperSearchResult] = []
+    seen_paper_ids: set[str] = set()
+
+    for result in retrieval_results:
+        normalized = normalize_result(result)
+
+        if normalized.paper_id in seen_paper_ids:
+            continue
+
+        seen_paper_ids.add(normalized.paper_id)
+        results.append(normalized)
+
+        if len(results) == top_k:
+            break
 
     return SearchPapersResponse(
         query=query,

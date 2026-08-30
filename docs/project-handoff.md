@@ -488,3 +488,572 @@ Immediate next step:
 9. Add observability and final acceptance tests.
 
 Do not start a full arXiv June backfill. The corpus remains intentionally frozen while the product layer is completed.
+
+---
+
+# 15. Hosted AgentCore MCP Milestone - 2026-08-15
+
+The MCP server is now deployed and working on Amazon Bedrock AgentCore Runtime.
+
+## AgentCore Runtime
+
+Runtime name:
+
+arxiv_mcp_dev
+
+Runtime ID:
+
+arxiv_mcp_dev-gZXNL0AOF2
+
+Runtime ARN:
+
+arn:aws:bedrock-agentcore:us-east-1:559050237716:runtime/arxiv_mcp_dev-gZXNL0AOF2
+
+Runtime version:
+
+1
+
+Runtime status:
+
+READY
+
+## MCP ECR Repository
+
+Repository:
+
+arxiv-mcp-dev
+
+Repository URI:
+
+559050237716.dkr.ecr.us-east-1.amazonaws.com/arxiv-mcp-dev
+
+Repository settings:
+
+- immutable image tags
+- scan on push enabled
+- AES256 encryption
+
+Current MCP image tag:
+
+09924642cbc3ce4504266db50ea243fbb9fd06ce
+
+Current image digest:
+
+sha256:d6fc6cc794cf8dc14ffd5e3a33f530659280703e298a1f5d5f544c233debeff3
+
+Architecture:
+
+linux/arm64
+
+A Docker provenance/attestation manifest issue was discovered during the first ECR push.
+
+The first push registered only an in-toto/SLSA provenance artifact instead of the runnable container manifest.
+
+The image was rebuilt and pushed successfully using:
+
+docker buildx build
+--platform linux/arm64
+--provenance=false
+--push
+
+The final ECR image is an active runnable Docker manifest.
+
+## AgentCore Execution Identity
+
+Execution role:
+
+arn:aws:iam::559050237716:role/arxiv-agentcore-runtime-dev
+
+The trust policy is restricted to:
+
+- bedrock-agentcore.amazonaws.com
+- AWS account 559050237716
+- AgentCore resources in us-east-1
+
+The runtime permission policy is intended to provide least-privilege access for:
+
+- pulling the MCP image from arxiv-mcp-dev
+- Bedrock Knowledge Base retrieval
+- runtime logging
+
+The MCP service does not currently require bedrock:InvokeModel because search_papers performs Knowledge Base retrieval only.
+
+## Hosted MCP Validation
+
+The AgentCore Runtime successfully passed MCP initialization.
+
+Hosted flow proven:
+
+AWS CLI
+→ AgentCore Runtime
+→ arxiv-research-mcp
+→ MCP initialize
+→ HTTP 200
+
+The hosted MCP server successfully advertised:
+
+search_papers
+
+through MCP tools/list.
+
+The exposed tool schema includes:
+
+Input:
+
+- query
+- top_k
+
+Output:
+
+- query
+- result_count
+- results
+  - paper_id
+  - archive_id
+  - year
+  - month
+  - text
+  - source_uri
+  - score
+
+## Full Hosted Retrieval Test
+
+A real MCP tools/call request was executed against the AgentCore-hosted search_papers tool.
+
+Test query:
+
+transformer attention
+
+top_k:
+
+3
+
+The hosted MCP server successfully returned three real arXiv Knowledge Base results.
+
+This proves the complete hosted path:
+
+AgentCore Runtime
+→ MCP server
+→ search_papers
+→ BedrockKnowledgeBaseService
+→ Amazon Bedrock Knowledge Base
+→ real arXiv passages
+→ typed MCP response
+
+The core hosted MCP deployment is therefore working end-to-end.
+
+## Current Development Branch
+
+New development is no longer performed directly on main.
+
+Current branch:
+
+feature/agentcore-runtime
+
+Target development workflow:
+
+feature branch
+→ tests
+→ push
+→ Pull Request
+→ CI
+→ merge to main
+→ environment promotion
+
+Do not merge the AgentCore feature into main yet.
+
+## Immediate Next Step
+
+Add secure external client access.
+
+Target:
+
+Claude / ChatGPT
+→ authenticated remote MCP connection
+→ AgentCore Runtime
+→ search_papers
+→ Bedrock Knowledge Base
+
+Next work:
+
+1. Determine the production authentication model for AgentCore MCP clients.
+2. Configure client-compatible authentication.
+3. Connect Claude to the hosted MCP server.
+4. Test real search_papers tool use from Claude.
+5. Connect ChatGPT to the hosted MCP server.
+6. Test real search_papers tool use from ChatGPT.
+7. Add AgentCore observability and error handling.
+8. Add MCP CI/CD deployment automation.
+9. Add dev/staging/prod promotion.
+10. Add integration, E2E, smoke, load, security, and rollback testing.
+
+The June arXiv corpus remains intentionally frozen while the product and production layers are completed.
+
+---
+
+# 16. ChatGPT MCP Integration Milestone - 2026-08-15
+
+The AgentCore-hosted MCP server is now successfully connected to ChatGPT through OAuth.
+
+## Cognito Authentication
+
+Created Cognito resources for secure external MCP access:
+
+User pool:
+
+us-east-1_7iSH7E7pu
+
+User pool name:
+
+arxiv-mcp-dev-users
+
+Cognito domain:
+
+arxiv-mcp-dev-559050237716
+
+Managed Login status:
+
+ACTIVE
+
+Created a development test user:
+
+mcp-dev-user
+
+Verified:
+
+- Status: CONFIRMED
+- Enabled: true
+
+Created a terminal test OAuth client and confirmed Cognito can issue:
+
+- access token
+- ID token
+- refresh token
+
+AgentCore Runtime was updated with a custom JWT authorizer.
+
+JWT validation was tested directly:
+
+Unauthenticated request:
+
+401 Unauthorized
+
+Authenticated Cognito JWT request:
+
+HTTP 200
+
+This proves AgentCore rejects requests without authentication and accepts valid Cognito JWTs.
+
+## ChatGPT OAuth Client
+
+Created a dedicated Cognito OAuth client for ChatGPT:
+
+Client name:
+
+arxiv-mcp-chatgpt-dev
+
+Client ID:
+
+ce6d0h8gdtkandm23f5gdv176
+
+OAuth flow:
+
+Authorization Code
+
+Registered ChatGPT callback:
+
+https://chatgpt.com/connector/oauth/CFrLe6qZhILm
+
+Scopes:
+
+- openid
+- email
+- profile
+
+No client secret is used.
+
+A Cognito Managed Login branding resource was created for this client using Cognito-provided defaults.
+
+A Cognito resource server was also created using the exact AgentCore invocation URI as the OAuth resource identifier.
+
+## AgentCore OAuth Configuration
+
+AgentCore Runtime version:
+
+3
+
+Runtime status:
+
+READY
+
+Allowed Cognito clients include:
+
+- terminal development client
+- ChatGPT OAuth client
+
+ChatGPT successfully discovered the OAuth metadata exposed by AgentCore and authenticated through Cognito.
+
+## ChatGPT MCP Tool Discovery
+
+ChatGPT successfully connected to:
+
+arXiv Research Assistant
+
+and discovered the MCP action:
+
+search_papers
+
+The action schema exposed:
+
+Input:
+
+- query
+- top_k
+
+Output:
+
+- query
+- result_count
+- paper results
+
+## Full ChatGPT End-to-End Test
+
+A real ChatGPT conversation invoked the MCP tool using:
+
+query:
+
+transformer attention
+
+top_k:
+
+3
+
+Returned results:
+
+1. paper_id 2606.04032
+2. paper_id 2606.00111
+3. paper_id 2606.00892
+
+The returned retrieval scores matched the previously validated direct MCP / AgentCore results.
+
+This proves the complete user-facing path:
+
+User
+→ ChatGPT
+→ Cognito OAuth
+→ AgentCore Runtime
+→ MCP server
+→ search_papers
+→ Amazon Bedrock Knowledge Base
+→ arXiv corpus
+→ ChatGPT response
+
+ChatGPT MCP integration is now functionally complete for the current V1 backend.
+
+## Current MCP Status
+
+Completed:
+
+- local MCP server
+- search_papers tool
+- typed response models
+- unit tests
+- local real Bedrock retrieval
+- ARM64 MCP container
+- ECR image
+- AgentCore Runtime
+- IAM execution role
+- least-privilege Bedrock retrieval permission
+- Cognito authentication
+- AgentCore JWT validation
+- OAuth resource configuration
+- ChatGPT OAuth integration
+- ChatGPT tool discovery
+- real ChatGPT search_papers invocation
+
+Remaining MCP/product work:
+
+1. research synthesis / cited-answer layer
+2. improved result ranking and deduplication
+3. robust production error handling and retry behavior
+4. observability and SLOs
+5. MCP deployment automation in CI/CD
+6. dev/staging/prod promotion
+7. integration / E2E / smoke / load / security testing
+8. rollback strategy
+9. production runbooks
+10. customer-facing web product for V1
+
+The June corpus remains intentionally frozen while the V1 product layer is built.
+
+## Synthesis API citation refactor milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Commit:
+`75d47fc` — `refactor synthesis citations with stable paper ids`
+
+Changes:
+- Replaced raw API citation metadata with product-facing `ResearchCitation`.
+- Citation fields now include:
+  - `paper_id`
+  - `archive_id`
+  - `year`
+  - `month`
+  - `source_uri`
+  - `passage`
+  - `score`
+- Removed direct exposure of Bedrock internal metadata from `/ask`.
+- Normalized Bedrock numeric metadata such as `2026.0` and `6.0` to integer year/month values.
+- Synthesis context now identifies sources using stable paper IDs:
+  - `[Paper 2606.04032]`
+- Prompt now instructs the LLM to cite research claims using stable paper IDs such as:
+  - `[2606.04032]`
+  instead of generic `[Source 1]`.
+- Added API tests for:
+  - successful `/ask`
+  - request validation
+  - Bedrock ClientError handling
+  - missing model configuration
+- Added Bedrock service tests for:
+  - citation normalization
+  - missing `paper_id`
+  - paper-ID context generation
+
+Validation:
+- `pytest -q` → 41 passed
+- Ruff checks passed
+- Changes pushed to `origin/feature/agentcore-runtime`
+
+Next step:
+Run the synthesis path against a real Bedrock LLM and verify:
+
+Question
+→ Bedrock KB retrieval
+→ paper-ID grounded context
+→ Bedrock LLM answer
+→ inline citations like `[2606.04032]`
+→ structured `ResearchCitation` response
+
+## MCP retrieval deduplication milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Changes:
+- Updated `search_papers(top_k=N)` so `top_k` now means unique papers, not raw Bedrock chunks.
+- MCP now retrieves extra candidate chunks internally:
+  - `candidate_count = min(top_k * 3, 20)`
+- Results are deduplicated by `paper_id`.
+- For duplicate chunks from the same paper, the first/highest-ranked Bedrock result is kept.
+- Search stops once the requested number of unique papers is collected.
+- No month/year filter is applied; the product intentionally searches all papers currently indexed in the Bedrock Knowledge Base.
+
+Validation:
+- Added unit coverage for duplicate-paper removal.
+- `pytest -q tests/unit/test_mcp_server.py` → 7 passed.
+- Full test suite → 42 passed.
+- Ruff checks passed.
+- Real Bedrock validation with query `transformer attention` returned 5 unique paper IDs:
+  - `2606.04032`
+  - `2606.00111`
+  - `2606.00892`
+  - `2606.01601`
+  - `2606.00077`
+
+Corpus clarification:
+- The KB currently contains papers beyond June 2026, including July test/ingested papers such as `2607.*`.
+- This is acceptable for the current product direction.
+- Search should use all papers currently present in the KB rather than enforcing a June-only filter.
+
+Cost checkpoint:
+- August 2026 month-to-date AWS cost observed: about `$1.04`.
+- Main AgentCore/KB cost driver was Knowledge Base storage.
+- Observed retrieval usage:
+  - 6 queries → `$0.006`
+  - roughly `$0.001/query` at the observed development usage level.
+- Current product path does not add a second Bedrock generation LLM.
+- ChatGPT remains the synthesis/reasoning layer:
+  User → ChatGPT → Cognito → AgentCore Runtime → MCP → Bedrock KB → results → ChatGPT synthesis
+
+Current checkpoint:
+- Retrieval relevance looks good across transformer attention, RAG, GNN, hallucination, and diffusion queries.
+- Duplicate-paper issue is fixed.
+- Do not spend more time on month/year filtering or extra retrieval tuning unless evidence shows it is needed.
+
+Next recommended step:
+Continue V1 product work from the current ChatGPT + MCP architecture, focusing only on required user-facing improvements rather than unnecessary infrastructure expansion.
+
+## Live AgentCore MCP V4 validation milestone
+
+Completed on feature branch `feature/agentcore-runtime`.
+
+Deployment:
+- MCP image built from commit:
+  `0a81ac1e2ef8aced76712996bf53b2e36bf97c01`
+- ECR repository:
+  `arxiv-mcp-dev`
+- Image digest:
+  `sha256:fa44c47fd8262a65af5cb926f570138ae28c3074c1317c092c2a594c30850d0e`
+- AgentCore runtime:
+  `arxiv_mcp_dev-gZXNL0AOF2`
+- Runtime version:
+  `4`
+- Runtime status:
+  `READY`
+
+Live ChatGPT validation:
+- ChatGPT successfully called the connected `arXiv Research Assistant`.
+- Query requested 5 papers about transformer attention.
+- MCP returned exactly 5 results.
+- All 5 returned papers were unique after the new paper-ID deduplication logic.
+- Each result exposed a public `arxiv_url`.
+- ChatGPT successfully rendered working arXiv links for all papers.
+
+Validated live architecture:
+
+User
+→ ChatGPT
+→ Cognito OAuth/JWT
+→ AgentCore Runtime v4
+→ MCP `search_papers`
+→ Bedrock Knowledge Base
+→ unique research papers
+→ ChatGPT response
+
+Current MCP result behavior:
+- searches the full set of papers currently indexed in the KB
+- retrieves extra candidate chunks internally
+- deduplicates by `paper_id`
+- returns requested number of unique papers when enough candidates exist
+- exposes both relevant passage and public arXiv URL
+
+Current V1 direction:
+- Keep ChatGPT as the synthesis/reasoning LLM.
+- Do not add a separate Bedrock generation LLM for the ChatGPT product path.
+- Next product goal is to make research questions produce consistent multi-paper synthesized answers with inline paper citations, rather than only lists of search results.
+
+## Live multi-paper research synthesis validation
+
+Validated through the deployed ChatGPT `arXiv Research Assistant`.
+
+Test question:
+"What are the main approaches researchers are using to improve transformer attention efficiency?"
+
+Observed behavior:
+- ChatGPT called MCP `search_papers`.
+- MCP retrieved relevant evidence from the Bedrock Knowledge Base.
+- ChatGPT synthesized findings across multiple papers rather than only listing search results.
+- The response grouped findings into research themes including sparse attention, linear/low-rank attention, I/O-efficient attention, KV-cache optimization, and hardware-aware inference.
+- Major claims were supported with arXiv paper IDs and public arXiv links.
+
+Conclusion:
+- Multi-paper research synthesis is already functional in the current ChatGPT-based architecture.
+- Do not build a second synthesis LLM for this path.
+- ChatGPT remains the reasoning/synthesis layer.
+- Future work should focus on product distribution, user testing, UX, and production hardening rather than duplicating synthesis functionality.
+
+External testing direction:
+- Current remote MCP backend can support beta testers.
+- Tester access will require an intentional Cognito/account distribution strategy.
+- Public ChatGPT distribution can later use OpenAI's app/plugin submission flow.
+- A standalone web UI remains an option for broader product testing.

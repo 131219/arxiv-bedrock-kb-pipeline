@@ -9,6 +9,9 @@ class PaperSearchResult(BaseModel):
 
     text: str = Field(description="Relevant passage retrieved from the paper.")
 
+    arxiv_url: str = Field(
+        description="Public arXiv page for the research paper."
+    )
     source_uri: str | None = None
     score: float | None = None
 
