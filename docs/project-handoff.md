@@ -1,6 +1,6 @@
 # arXiv → Bedrock → MCP Project Handoff
 
-Last updated: 2026-08-14
+Last updated: 2026-08-30
 
 ## Project Goal
 
@@ -1057,3 +1057,88 @@ External testing direction:
 - Tester access will require an intentional Cognito/account distribution strategy.
 - Public ChatGPT distribution can later use OpenAI's app/plugin submission flow.
 - A standalone web UI remains an option for broader product testing.
+
+---
+
+## AgentCore feature integration checkpoint - 2026-08-30
+
+Pull request:
+
+`#1` - `Add AgentCore MCP research integration`
+
+Merge commit:
+
+`7a73184f54d1011e22c2c775a47fd4cef6b29d8b`
+
+The AgentCore/MCP feature work is now merged into `main`.
+
+The merged source includes:
+
+- stable product-facing research citations
+- paper-ID citation prompts
+- unique-paper MCP retrieval semantics
+- public arXiv links
+- tests for the FastAPI and Bedrock service paths
+- fail-fast citation validation before optional answer generation
+
+Validation:
+
+- local test suite: 42 passed
+- Ruff: passed
+- pull request CI: passed
+- post-merge `main` workflow: passed
+
+The post-merge workflow deployed the ingestion image and existing
+CloudFormation stacks because the current CI workflow promotes every push
+to `main`. It did not start an arXiv ingestion run.
+
+The AgentCore MCP runtime was not redeployed by this workflow. Its current
+validated runtime and image state remain the V4 deployment recorded above.
+
+## Standalone website direction
+
+The next product milestone is a backend-first standalone research website.
+
+Implementation order:
+
+1. define the minimal website API contract
+2. extract and harden a shared retrieval service
+3. implement retrieval, synthesis, and citation validation
+4. validate the complete backend path end-to-end
+5. build the frontend only after the backend contract is proven
+
+Target architecture:
+
+User browser
+→ authenticated website API
+→ shared paper retrieval service
+→ Amazon Bedrock Knowledge Base
+→ server-side synthesis
+→ validated paper citations
+→ website response
+
+The existing ChatGPT product path remains unchanged:
+
+User
+→ ChatGPT
+→ Cognito OAuth/JWT
+→ AgentCore Runtime
+→ MCP `search_papers`
+→ Bedrock Knowledge Base
+→ ChatGPT synthesis
+
+Do not add a second generation model to the ChatGPT path.
+
+A server-side generation model is justified for the standalone website
+because the website does not have ChatGPT as its synthesis layer. Select
+the model only after evaluating grounding quality, latency, and cost.
+
+As the next refactoring milestone, the existing MCP retrieval behavior
+should be extracted into a shared retrieval service and reused by both
+the MCP and website adapters.
+
+Immediate next step:
+
+Define the minimal website API request, success response, citation schema,
+validation rules, and public error contract before refactoring retrieval
+code or building frontend components.
