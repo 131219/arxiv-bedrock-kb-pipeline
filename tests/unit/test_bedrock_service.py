@@ -1,10 +1,12 @@
 from unittest.mock import MagicMock
 
 import pytest
+from botocore.exceptions import ClientError
 
 from arxiv_pipeline.api.bedrock_service import (
     BedrockKnowledgeBaseService,
 )
+from arxiv_pipeline.retrieval.service import RetrievalUnavailableError
 
 
 def make_service() -> BedrockKnowledgeBaseService:
@@ -135,3 +137,83 @@ def test_build_context_uses_paper_id_for_citations():
     assert "s3://bucket/2606.04032.md" in context
     assert "Transformer attention passage." in context
     assert "[Source 1]" not in context
+
+
+def test_bedrock_clients_use_bounded_timeout_and_retry_configuration(monkeypatch):
+    client = MagicMock()
+
+    monkeypatch.setattr(
+        "arxiv_pipeline.api.bedrock_service.boto3.client",
+        client,
+    )
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
+
+    BedrockKnowledgeBaseService()
+
+    client.assert_called_once()
+
+    _, kwargs = client.call_args
+
+    config = kwargs["config"]
+
+    assert config.connect_timeout == 3
+    assert config.read_timeout == 10
+    assert config.retries["max_attempts"] == 3
+    assert config.retries["mode"] == "standard"
+
+
+def test_retrieve_translates_throttling_into_retrieval_unavailable():
+    service = BedrockKnowledgeBaseService.__new__(
+        BedrockKnowledgeBaseService
+    )
+
+    service.knowledge_base_id = "test-kb"
+    service.agent_runtime = MagicMock()
+
+    service.agent_runtime.retrieve.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ThrottlingException",
+                "Message": "Rate exceeded",
+            }
+        },
+        "Retrieve",
+    )
+
+    with pytest.raises(
+        RetrievalUnavailableError,
+        match="Bedrock retrieval is temporarily unavailable",
+    ):
+        service.retrieve(
+            question="transformer attention",
+            number_of_results=5,
+        )
+
+
+def test_retrieve_translates_service_unavailable_into_retrieval_unavailable():
+    service = BedrockKnowledgeBaseService.__new__(
+        BedrockKnowledgeBaseService
+    )
+
+    service.knowledge_base_id = "test-kb"
+    service.agent_runtime = MagicMock()
+
+    service.agent_runtime.retrieve.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ServiceUnavailableException",
+                "Message": "Service temporarily unavailable",
+            }
+        },
+        "Retrieve",
+    )
+
+    with pytest.raises(
+        RetrievalUnavailableError,
+        match="Bedrock retrieval is temporarily unavailable",
+    ):
+        service.retrieve(
+            question="transformer attention",
+            number_of_results=5,
+        )

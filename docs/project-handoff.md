@@ -1504,3 +1504,140 @@ Next work:
 
 Do not begin website synthesis or frontend implementation until retrieval
 hardening is complete and validated.
+
+---
+
+## Retrieval hardening milestone completed - 2026-08-31
+
+### Status
+
+The shared retrieval path has been hardened and validated.
+
+### PaperRetrievalService hardening
+
+`PaperRetrievalService` now provides controlled application-level failures.
+
+Added:
+
+- `RetrievalError`
+  - base exception for retrieval failures
+- `RetrievalUnavailableError`
+  - temporary dependency failure
+- `MalformedRetrievalResultError`
+  - invalid backend result shape
+
+Malformed result validation now covers:
+
+- metadata must be a dictionary
+- content must be a dictionary
+- location must be a dictionary
+- s3Location must be a dictionary
+- paper_id must exist
+- paper_id must be a string
+
+Raw backend exceptions are wrapped in:
+
+`RetrievalError("paper retrieval failed")`
+
+This prevents low-level backend exceptions from leaking directly to future
+API clients.
+
+### Bedrock client hardening
+
+`BedrockKnowledgeBaseService` now creates boto3 clients with explicit
+`botocore.config.Config` settings:
+
+- connect timeout: 3 seconds
+- read timeout: 10 seconds
+- retry mode: standard
+- bounded retry attempts: 3
+
+The same configuration is used for the Bedrock Agent Runtime retrieval client
+and the optional Bedrock Runtime generation client.
+
+### Temporary AWS dependency failures
+
+Knowledge Base retrieval now translates these AWS errors into
+`RetrievalUnavailableError`:
+
+- `ThrottlingException`
+- `ServiceUnavailableException`
+
+Other unexpected `ClientError` values continue to propagate instead of being
+silently misclassified.
+
+The future website API can translate `RetrievalUnavailableError` into the
+approved:
+
+`503 RESEARCH_UNAVAILABLE`
+
+response.
+
+### Validation
+
+Focused retrieval-service tests cover:
+
+- successful over-fetching and ranked unique-paper retrieval
+- malformed metadata
+- malformed content
+- malformed location
+- malformed s3Location
+- missing paper_id
+- invalid paper_id type
+- backend failure wrapping
+
+Focused Bedrock tests cover:
+
+- existing `/ask` citation normalization
+- paper-ID validation
+- citation context generation
+- timeout/retry client configuration
+- throttling translation
+- service-unavailable translation
+
+Final full suite:
+
+`python -m pytest -q`
+
+Result:
+
+`54 passed, 5 warnings in 5.05s`
+
+The five warnings are the existing SWIG/PyMuPDF deprecation warnings.
+
+Final lint:
+
+`ruff check src tests`
+
+Result:
+
+`All checks passed!`
+
+### Infrastructure state
+
+No AWS resources were changed or deployed during this milestone.
+
+The frozen arXiv backfill was not started.
+
+### Next milestone
+
+Implement the approved V1 website backend endpoint:
+
+`POST /api/v1/research`
+
+The implementation must follow:
+
+`docs/website-api-contract.md`
+
+The first website API milestone should focus on:
+
+1. request and response models
+2. strict input validation
+3. stable request IDs
+4. authentication boundary
+5. shared `PaperRetrievalService` invocation
+6. approved error-code translation
+7. no synthesis yet unless explicitly entering the synthesis sub-milestone
+8. contract-level unit tests
+
+Do not duplicate retrieval logic inside the website API.
