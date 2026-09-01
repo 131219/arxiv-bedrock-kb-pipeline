@@ -1771,3 +1771,191 @@ Next work should cover:
 
 After the API boundary is complete, proceed to website-only synthesis and
 citation validation.
+
+---
+
+## Website API authentication boundary completed - 2026-09-01
+
+### Status
+
+The production API boundary for `POST /api/v1/research` is now implemented
+and validated through the authentication layer.
+
+Website synthesis is still intentionally not implemented.
+
+### Stable public error behavior
+
+Added shared public API error models:
+
+- `ErrorDetail`
+- `ErrorResponse`
+
+The website research endpoint now returns controlled public errors without
+leaking internal AWS, Python, JWT, or retrieval details.
+
+Implemented mappings:
+
+- retrieval temporarily unavailable
+  -> HTTP 503
+  -> `RESEARCH_UNAVAILABLE`
+
+- malformed retrieval dependency result
+  -> HTTP 503
+  -> `RESEARCH_UNAVAILABLE`
+
+- unexpected internal failure
+  -> HTTP 500
+  -> `INTERNAL_ERROR`
+
+All error responses include a request ID and use:
+
+- `X-Request-ID`
+- `Cache-Control: no-store`
+
+### No-evidence behavior
+
+When retrieval returns zero papers:
+
+- HTTP 200 is returned
+- citations are empty
+- the API clearly states that insufficient research evidence was found
+
+No answer is invented.
+
+### Authentication boundary
+
+`POST /api/v1/research` now requires:
+
+`Authorization: Bearer <access-token>`
+
+Missing or malformed Bearer headers return:
+
+- HTTP 401
+- `AUTHENTICATION_REQUIRED`
+
+Retrieval is not invoked until authentication succeeds.
+
+### Cognito access-token verification
+
+Added:
+
+`src/arxiv_pipeline/api/auth.py`
+
+The verifier uses PyJWT and Cognito JWKS.
+
+Current validation checks:
+
+- JWT signature
+- issuer
+- expiration through PyJWT validation
+- `token_use == "access"`
+- `client_id == COGNITO_APP_CLIENT_ID`
+
+Cognito ID tokens are explicitly rejected.
+
+Tokens issued for another app client are explicitly rejected.
+
+Expired or otherwise invalid JWTs become controlled `AuthenticationError`
+failures.
+
+The endpoint maps `AuthenticationError` to:
+
+- HTTP 401
+- `AUTHENTICATION_REQUIRED`
+
+No token contents, claims, Cognito identifiers, or validation internals are
+returned to the caller.
+
+### Configuration
+
+The website auth verifier expects:
+
+- `AWS_REGION`
+- `COGNITO_USER_POOL_ID`
+- `COGNITO_APP_CLIENT_ID`
+
+The existing MCP Cognito user pool may be reused initially, but the website
+should receive its own Cognito app client rather than reusing the ChatGPT
+OAuth client.
+
+PyJWT is now explicitly declared in `requirements-api.txt`:
+
+`PyJWT[crypto]>=2.10,<3`
+
+### Testing
+
+Auth verifier tests cover:
+
+- valid access token
+- Cognito ID token rejection
+- wrong app-client rejection
+- expired/invalid JWT rejection
+
+Website API tests cover:
+
+- success path
+- request validation
+- safe public citations
+- request ID behavior
+- unavailable retrieval
+- malformed retrieval result
+- internal error translation
+- no-evidence behavior
+- missing Bearer token
+- malformed Authorization headers
+- invalid access token
+- retrieval blocked before authentication succeeds
+
+Final full suite:
+
+`python -m pytest -q`
+
+Result:
+
+`76 passed, 5 warnings`
+
+The five warnings are the existing SWIG/PyMuPDF deprecation warnings.
+
+Final lint:
+
+`ruff check src tests`
+
+Result:
+
+`All checks passed!`
+
+### Infrastructure state
+
+No AWS resources were changed during this milestone.
+
+A dedicated Cognito website app client has not yet been created.
+
+### Next milestone
+
+Implement website-only synthesis.
+
+Target flow:
+
+Browser
+-> `/api/v1/research`
+-> Cognito authentication
+-> `PaperRetrievalService`
+-> Bedrock Knowledge Base
+-> retrieved paper evidence
+-> `SynthesisService`
+-> Bedrock foundation model
+-> citation validation
+-> grounded website response
+
+The synthesis milestone should:
+
+1. define a transport-neutral synthesis service
+2. evaluate/select the Bedrock generation model
+3. build grounded prompts from retrieved evidence
+4. require inline `[paper_id]` citations
+5. validate every generated citation
+6. reject unsupported citations
+7. preserve the existing no-evidence behavior
+8. add focused unit tests before wiring synthesis into the endpoint
+
+Do not add a second generation model to the ChatGPT/MCP path.

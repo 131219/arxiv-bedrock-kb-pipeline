@@ -9,7 +9,9 @@ from arxiv_pipeline.api.models import (
     ResearchCitation,
     ResearchRequest,
 )
+from arxiv_pipeline.api.auth import AuthenticationError
 from arxiv_pipeline.retrieval.models import RetrievedPaper
+from arxiv_pipeline.retrieval.service import RetrievalUnavailableError
 
 
 client = TestClient(app)
@@ -18,7 +20,16 @@ client = TestClient(app)
 @pytest.fixture(autouse=True)
 def clear_cached_service():
     get_bedrock_service.cache_clear()
-    yield
+
+    with patch(
+        "arxiv_pipeline.api.main.verify_cognito_access_token",
+        return_value={
+            "sub": "test-user",
+            "token_use": "access",
+        },
+    ):
+        yield
+
     get_bedrock_service.cache_clear()
 
 
@@ -202,6 +213,9 @@ def test_research_endpoint_uses_shared_retrieval_service():
     ):
         response = client.post(
             "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
             json={
                 "question": "How does transformer attention work?",
                 "max_papers": 5,
@@ -232,3 +246,252 @@ def test_research_endpoint_uses_shared_retrieval_service():
         query="How does transformer attention work?",
         max_papers=5,
     )
+
+
+def test_research_returns_503_when_retrieval_is_unavailable():
+    retrieval_service = MagicMock()
+
+    retrieval_service.search.side_effect = RetrievalUnavailableError(
+        "Bedrock retrieval is temporarily unavailable"
+    )
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 503
+
+    body = response.json()
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert body["error"] == {
+        "code": "RESEARCH_UNAVAILABLE",
+        "message": "Research service is temporarily unavailable.",
+    }
+
+    assert "Bedrock" not in response.text
+
+
+def test_research_returns_503_for_malformed_retrieval_result():
+    retrieval_service = MagicMock()
+
+    from arxiv_pipeline.retrieval.service import (
+        MalformedRetrievalResultError,
+    )
+
+    retrieval_service.search.side_effect = MalformedRetrievalResultError(
+        "retrieval result metadata must be a dictionary"
+    )
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 503
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "RESEARCH_UNAVAILABLE",
+        "message": "Research service is temporarily unavailable.",
+    }
+
+    assert "metadata" not in response.text
+
+
+def test_research_returns_500_for_unexpected_internal_error():
+    retrieval_service = MagicMock()
+
+    retrieval_service.search.side_effect = RuntimeError(
+        "sensitive internal failure"
+    )
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 500
+
+    body = response.json()
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+
+    assert body["error"] == {
+        "code": "INTERNAL_ERROR",
+        "message": "An internal error occurred.",
+    }
+
+    assert "sensitive internal failure" not in response.text
+
+
+def test_research_returns_200_with_empty_citations_when_no_evidence_found():
+    retrieval_service = MagicMock()
+
+    retrieval_service.search.return_value = []
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["request_id"]
+    assert body["question"] == "How does transformer attention work?"
+    assert body["citations"] == []
+    assert body["answer"] == (
+        "I could not find enough relevant research evidence "
+        "to answer this question."
+    )
+
+
+def test_research_requires_bearer_token_before_retrieval():
+    retrieval_service = MagicMock()
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 401
+
+    body = response.json()
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+
+    assert body["error"] == {
+        "code": "AUTHENTICATION_REQUIRED",
+        "message": "Authentication is required.",
+    }
+
+    retrieval_service.search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        "Basic abc123",
+        "Bearer",
+        "Bearer ",
+    ],
+)
+def test_research_rejects_malformed_authorization_header(authorization):
+    retrieval_service = MagicMock()
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": authorization,
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 401
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "AUTHENTICATION_REQUIRED",
+        "message": "Authentication is required.",
+    }
+
+    retrieval_service.search.assert_not_called()
+
+
+def test_research_returns_401_for_invalid_access_token():
+    retrieval_service = MagicMock()
+
+    with patch(
+        "arxiv_pipeline.api.main.get_retrieval_service",
+        return_value=retrieval_service,
+    ), patch(
+        "arxiv_pipeline.api.main.verify_cognito_access_token",
+        side_effect=AuthenticationError("Invalid access token."),
+        create=True,
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer invalid-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 401
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "AUTHENTICATION_REQUIRED",
+        "message": "Authentication is required.",
+    }
+
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert "Invalid access token" not in response.text
+
+    retrieval_service.search.assert_not_called()

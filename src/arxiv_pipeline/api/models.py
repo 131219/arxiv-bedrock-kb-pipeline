@@ -58,3 +58,13 @@ class ResearchResponse(BaseModel):
     question: str
     answer: str
     citations: list[WebsiteCitation]
+
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class ErrorResponse(BaseModel):
+    request_id: str
+    error: ErrorDetail

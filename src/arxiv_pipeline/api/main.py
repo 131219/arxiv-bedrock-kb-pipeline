@@ -2,19 +2,30 @@ from functools import lru_cache
 from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.responses import JSONResponse
 
+from arxiv_pipeline.api.auth import (
+    AuthenticationError,
+    verify_cognito_access_token,
+)
 from arxiv_pipeline.api.bedrock_service import (
     BedrockKnowledgeBaseService,
 )
 from arxiv_pipeline.api.models import (
     AskRequest,
     AskResponse,
+    ErrorDetail,
+    ErrorResponse,
     ResearchRequest,
     ResearchResponse,
     WebsiteCitation,
 )
-from arxiv_pipeline.retrieval.service import PaperRetrievalService
+from arxiv_pipeline.retrieval.service import (
+    MalformedRetrievalResultError,
+    PaperRetrievalService,
+    RetrievalUnavailableError,
+)
 
 
 app = FastAPI(
@@ -86,18 +97,112 @@ def ask(request: AskRequest) -> AskResponse:
 def research(
     request: ResearchRequest,
     response: Response,
+    authorization: str | None = Header(default=None),
 ) -> ResearchResponse:
     request_id = str(uuid4())
 
     response.headers["X-Request-ID"] = request_id
     response.headers["Cache-Control"] = "no-store"
 
+    token = None
+
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+
+    if not token:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="AUTHENTICATION_REQUIRED",
+                message="Authentication is required.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=401,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    try:
+        verify_cognito_access_token(token)
+    except AuthenticationError:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="AUTHENTICATION_REQUIRED",
+                message="Authentication is required.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=401,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
     retrieval_service = get_retrieval_service()
 
-    papers = retrieval_service.search(
-        query=request.question,
-        max_papers=request.max_papers,
-    )
+    try:
+        papers = retrieval_service.search(
+            query=request.question,
+            max_papers=request.max_papers,
+        )
+    except (
+        RetrievalUnavailableError,
+        MalformedRetrievalResultError,
+    ):
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="RESEARCH_UNAVAILABLE",
+                message="Research service is temporarily unavailable.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=503,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    except Exception:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="INTERNAL_ERROR",
+                message="An internal error occurred.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=500,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    if not papers:
+        return ResearchResponse(
+            request_id=request_id,
+            question=request.question,
+            answer=(
+                "I could not find enough relevant research evidence "
+                "to answer this question."
+            ),
+            citations=[],
+        )
 
     citations = [
         WebsiteCitation(
