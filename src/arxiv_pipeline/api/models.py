@@ -27,3 +27,34 @@ class ResearchCitation(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     citations: list[ResearchCitation]
+
+
+class ResearchRequest(BaseModel):
+    model_config = {
+        "extra": "forbid",
+        "str_strip_whitespace": True,
+    }
+
+    question: str = Field(
+        min_length=3,
+        max_length=2000,
+    )
+    max_papers: int = Field(
+        default=5,
+        ge=1,
+        le=10,
+        strict=True,
+    )
+
+
+class WebsiteCitation(BaseModel):
+    paper_id: str
+    arxiv_url: str
+    passage: str
+
+
+class ResearchResponse(BaseModel):
+    request_id: str
+    question: str
+    answer: str
+    citations: list[WebsiteCitation]

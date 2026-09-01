@@ -1,12 +1,20 @@
 from functools import lru_cache
+from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 
 from arxiv_pipeline.api.bedrock_service import (
     BedrockKnowledgeBaseService,
 )
-from arxiv_pipeline.api.models import AskRequest, AskResponse
+from arxiv_pipeline.api.models import (
+    AskRequest,
+    AskResponse,
+    ResearchRequest,
+    ResearchResponse,
+    WebsiteCitation,
+)
+from arxiv_pipeline.retrieval.service import PaperRetrievalService
 
 
 app = FastAPI(
@@ -22,6 +30,13 @@ app = FastAPI(
 @lru_cache
 def get_bedrock_service() -> BedrockKnowledgeBaseService:
     return BedrockKnowledgeBaseService()
+
+
+@lru_cache
+def get_retrieval_service() -> PaperRetrievalService:
+    return PaperRetrievalService(
+        backend=get_bedrock_service(),
+    )
 
 
 @app.get("/health")
@@ -64,3 +79,38 @@ def ask(request: AskRequest) -> AskResponse:
             status_code=500,
             detail=f"Unexpected API error: {error}",
         ) from error
+
+
+
+@app.post("/api/v1/research", response_model=ResearchResponse)
+def research(
+    request: ResearchRequest,
+    response: Response,
+) -> ResearchResponse:
+    request_id = str(uuid4())
+
+    response.headers["X-Request-ID"] = request_id
+    response.headers["Cache-Control"] = "no-store"
+
+    retrieval_service = get_retrieval_service()
+
+    papers = retrieval_service.search(
+        query=request.question,
+        max_papers=request.max_papers,
+    )
+
+    citations = [
+        WebsiteCitation(
+            paper_id=paper.paper_id,
+            arxiv_url=paper.arxiv_url,
+            passage=paper.passage,
+        )
+        for paper in papers
+    ]
+
+    return ResearchResponse(
+        request_id=request_id,
+        question=request.question,
+        answer="Synthesis is not implemented yet.",
+        citations=citations,
+    )

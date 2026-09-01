@@ -1641,3 +1641,133 @@ The first website API milestone should focus on:
 8. contract-level unit tests
 
 Do not duplicate retrieval logic inside the website API.
+
+---
+
+## Website API retrieval-only milestone completed - 2026-08-31
+
+### Status
+
+The first version of the website research endpoint has been implemented and
+validated.
+
+Endpoint:
+
+`POST /api/v1/research`
+
+This milestone intentionally implements retrieval only. Website synthesis has
+not been added yet.
+
+### Website API models
+
+Added:
+
+- `ResearchRequest`
+- `WebsiteCitation`
+- `ResearchResponse`
+
+`ResearchRequest` follows the approved V1 contract:
+
+- question is trimmed
+- question length is 3 through 2000 characters
+- `max_papers` defaults to 5
+- `max_papers` must be a strict integer from 1 through 10
+- strings, floats, booleans, null, and out-of-range values are rejected
+- unknown request fields are rejected
+
+`WebsiteCitation` exposes only:
+
+- `paper_id`
+- `arxiv_url`
+- `passage`
+
+Internal fields such as `source_uri`, `score`, archive information, and raw
+Bedrock metadata are not exposed by the website response model.
+
+### Website endpoint
+
+`src/arxiv_pipeline/api/main.py` now includes a cached
+`get_retrieval_service()` factory.
+
+The service uses:
+
+`PaperRetrievalService(backend=get_bedrock_service())`
+
+The new `/api/v1/research` endpoint:
+
+1. accepts `ResearchRequest`
+2. generates a request ID
+3. delegates retrieval to `PaperRetrievalService`
+4. maps `RetrievedPaper` objects into website-safe citations
+5. returns `ResearchResponse`
+
+The endpoint does not duplicate retrieval logic.
+
+Current answer text is intentionally temporary:
+
+`Synthesis is not implemented yet.`
+
+This placeholder will be replaced during the website synthesis milestone.
+
+### Response headers
+
+The endpoint now returns:
+
+- `X-Request-ID`
+  - matches `request_id` in the response body
+- `Cache-Control: no-store`
+
+### Existing API behavior
+
+The experimental `/ask` endpoint remains unchanged.
+
+No synthesis refactor was performed.
+
+### Validation
+
+Website API focused tests:
+
+`python -m pytest -q tests/unit/test_api.py`
+
+Result:
+
+`13 passed`
+
+Final full suite:
+
+`python -m pytest -q`
+
+Result:
+
+`63 passed, 5 warnings in 5.16s`
+
+The five warnings are the existing SWIG/PyMuPDF deprecation warnings.
+
+Final lint:
+
+`ruff check src tests`
+
+Result:
+
+`All checks passed!`
+
+### Infrastructure state
+
+No AWS resources were changed or deployed during this milestone.
+
+### Next milestone
+
+Finish the production API contract around `/api/v1/research`.
+
+Next work should cover:
+
+1. stable public error response model
+2. `RetrievalUnavailableError` -> `503 RESEARCH_UNAVAILABLE`
+3. malformed retrieval failure translation
+4. generic internal failure translation
+5. authentication boundary
+6. contract-level error tests
+7. no-evidence behavior
+
+After the API boundary is complete, proceed to website-only synthesis and
+citation validation.
