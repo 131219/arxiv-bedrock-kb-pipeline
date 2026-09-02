@@ -1,0 +1,119 @@
+from unittest.mock import MagicMock
+
+import pytest
+
+from arxiv_pipeline.retrieval.models import RetrievedPaper
+from arxiv_pipeline.synthesis.service import (
+    CitationValidationError,
+    SynthesisService,
+)
+
+
+def make_paper(paper_id: str) -> RetrievedPaper:
+    return RetrievedPaper(
+        paper_id=paper_id,
+        passage=f"Evidence from {paper_id}.",
+        arxiv_url=f"https://arxiv.org/abs/{paper_id}",
+    )
+
+
+def test_validate_answer_keeps_only_cited_papers_in_first_appearance_order():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+        make_paper("2606.22222"),
+        make_paper("2606.33333"),
+    ]
+
+    result = service.validate_answer(
+        answer=(
+            "Sparse attention reduces computation [2606.22222]. "
+            "Another technique improves memory use [2606.11111]. "
+            "The sparse approach is discussed again [2606.22222]."
+        ),
+        papers=papers,
+    )
+
+    assert result.answer.startswith("Sparse attention")
+
+    assert [
+        paper.paper_id
+        for paper in result.cited_papers
+    ] == [
+        "2606.22222",
+        "2606.11111",
+    ]
+
+
+def test_validate_answer_rejects_unknown_citation():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+    ]
+
+    with pytest.raises(
+        CitationValidationError,
+        match="unsupported citation",
+    ):
+        service.validate_answer(
+            answer=(
+                "This claim cites an unknown paper "
+                "[9999.99999]."
+            ),
+            papers=papers,
+        )
+
+
+def test_validate_answer_rejects_answer_without_citations():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+    ]
+
+    with pytest.raises(
+        CitationValidationError,
+        match="no citations",
+    ):
+        service.validate_answer(
+            answer="This answer contains no research citations.",
+            papers=papers,
+        )
+
+
+def test_synthesize_uses_generation_backend_and_validates_answer():
+    backend = MagicMock()
+
+    backend.generate.return_value = (
+        "Sparse attention reduces computation [2606.11111]."
+    )
+
+    service = SynthesisService(backend=backend)
+
+    papers = [
+        make_paper("2606.11111"),
+        make_paper("2606.22222"),
+    ]
+
+    result = service.synthesize(
+        question="How can transformer attention be made more efficient?",
+        papers=papers,
+    )
+
+    backend.generate.assert_called_once_with(
+        question="How can transformer attention be made more efficient?",
+        papers=papers,
+    )
+
+    assert result.answer == (
+        "Sparse attention reduces computation [2606.11111]."
+    )
+
+    assert [
+        paper.paper_id
+        for paper in result.cited_papers
+    ] == [
+        "2606.11111",
+    ]

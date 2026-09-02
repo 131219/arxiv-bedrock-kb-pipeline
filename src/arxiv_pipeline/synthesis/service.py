@@ -1,0 +1,83 @@
+import re
+from typing import Protocol
+
+from arxiv_pipeline.retrieval.models import RetrievedPaper
+from arxiv_pipeline.synthesis.models import SynthesisResult
+
+
+class CitationValidationError(Exception):
+    """Raised when generated citations cannot be safely validated."""
+
+
+class GenerationBackend(Protocol):
+    def generate(
+        self,
+        question: str,
+        papers: list[RetrievedPaper],
+    ) -> str: ...
+
+
+class SynthesisService:
+    def __init__(
+        self,
+        backend: GenerationBackend | None = None,
+    ) -> None:
+        self._backend = backend
+
+    def validate_answer(
+        self,
+        answer: str,
+        papers: list[RetrievedPaper],
+    ) -> SynthesisResult:
+        papers_by_id = {
+            paper.paper_id: paper
+            for paper in papers
+        }
+
+        cited_paper_ids: list[str] = []
+        seen_paper_ids: set[str] = set()
+
+        for paper_id in re.findall(r"\[([^\[\]]+)\]", answer):
+            if paper_id not in papers_by_id:
+                raise CitationValidationError(
+                    f"unsupported citation: {paper_id}"
+                )
+
+            if paper_id in seen_paper_ids:
+                continue
+
+            cited_paper_ids.append(paper_id)
+            seen_paper_ids.add(paper_id)
+
+        if papers and not cited_paper_ids:
+            raise CitationValidationError(
+                "generated answer contains no citations"
+            )
+
+        cited_papers = [
+            papers_by_id[paper_id]
+            for paper_id in cited_paper_ids
+        ]
+
+        return SynthesisResult(
+            answer=answer,
+            cited_papers=cited_papers,
+        )
+
+    def synthesize(
+        self,
+        question: str,
+        papers: list[RetrievedPaper],
+    ) -> SynthesisResult:
+        if self._backend is None:
+            raise RuntimeError("generation backend is not configured")
+
+        answer = self._backend.generate(
+            question=question,
+            papers=papers,
+        )
+
+        return self.validate_answer(
+            answer=answer,
+            papers=papers,
+        )

@@ -1959,3 +1959,134 @@ The synthesis milestone should:
 8. add focused unit tests before wiring synthesis into the endpoint
 
 Do not add a second generation model to the ChatGPT/MCP path.
+
+---
+
+## Website synthesis foundation completed - 2026-09-01
+
+### Status
+
+The first production website synthesis foundation is implemented and tested.
+
+This milestone does not yet call a live Bedrock model from
+`POST /api/v1/research`.
+
+### New synthesis package
+
+Added:
+
+`src/arxiv_pipeline/synthesis/`
+
+with:
+
+- `models.py`
+- `service.py`
+- `bedrock_backend.py`
+
+### SynthesisResult
+
+Added the internal `SynthesisResult` model.
+
+It contains:
+
+- `answer`
+- `cited_papers`
+
+`cited_papers` contains only retrieved papers actually referenced by the
+generated answer.
+
+### Citation validation
+
+`SynthesisService.validate_answer()` now enforces core website citation
+invariants.
+
+Current behavior:
+
+- recognizes exact bracketed paper citations
+- preserves citation order by first appearance in the generated answer
+- removes repeated citations from the public citation list
+- excludes retrieved papers that were not cited
+- rejects citations for papers that were not retrieved
+- rejects an answer with no citations when retrieved evidence exists
+
+Unsupported or unsafe citation output raises:
+
+`CitationValidationError`
+
+### Generation abstraction
+
+Added the transport-neutral `GenerationBackend` Protocol:
+
+`generate(question, papers) -> str`
+
+`SynthesisService.synthesize()`:
+
+1. delegates answer generation to the configured backend
+2. receives generated text
+3. validates citations against retrieved papers
+4. returns a validated `SynthesisResult`
+
+This keeps synthesis orchestration independent of boto3 and a specific
+Bedrock model implementation.
+
+### Bedrock generation backend
+
+Added:
+
+`BedrockGenerationBackend`
+
+It:
+
+- accepts an injected Bedrock Runtime client
+- accepts a configured model ID
+- constructs a grounded prompt from `RetrievedPaper` evidence
+- requires exact `[paper_id]` citations
+- instructs the model to use only supplied evidence
+- uses the Bedrock Converse API
+- extracts generated text from the model response
+- rejects a model response containing no text
+
+The backend is currently isolated from the website endpoint and has not yet
+been exercised against a live Bedrock model.
+
+### Validation
+
+Focused synthesis tests:
+
+`python -m pytest -q tests/unit/test_synthesis_service.py tests/unit/test_bedrock_generation_backend.py`
+
+Result:
+
+`6 passed`
+
+Focused Ruff validation passed.
+
+### Infrastructure state
+
+No AWS resources were changed during this milestone.
+
+No Bedrock generation model was selected or invoked live.
+
+The ChatGPT/MCP path remains unchanged and does not receive an additional
+generation model.
+
+### Next milestone
+
+Harden and integrate website synthesis.
+
+Next work:
+
+1. define typed synthesis/generation dependency failures
+2. handle Bedrock throttling, timeout, service-unavailable, and malformed
+   model responses
+3. evaluate/select the V1 Bedrock generation model
+4. configure the Bedrock Runtime client
+5. create the synthesis service factory
+6. wire retrieval -> synthesis into `POST /api/v1/research`
+7. map citation-validation or generation failure to
+   `503 RESEARCH_UNAVAILABLE`
+8. return only citations actually referenced by the validated answer
+9. preserve existing no-evidence behavior
+10. run a real backend end-to-end test
+
+Do not modify the ChatGPT/MCP synthesis behavior.
