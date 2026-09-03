@@ -1,6 +1,9 @@
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 from arxiv_pipeline.retrieval.models import RetrievedPaper
+from arxiv_pipeline.synthesis.service import SynthesisUnavailableError
 
 
 class BedrockGenerationBackend:
@@ -49,24 +52,37 @@ class BedrockGenerationBackend:
             papers=papers,
         )
 
-        response = self._client.converse(
-            modelId=self._model_id,
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "text": prompt,
-                        }
-                    ],
-                }
-            ],
-            inferenceConfig={
-                "maxTokens": 1000,
-                "temperature": 0.1,
-                "topP": 0.9,
-            },
-        )
+        try:
+            response = self._client.converse(
+                modelId=self._model_id,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "text": prompt,
+                            }
+                        ],
+                    }
+                ],
+                inferenceConfig={
+                    "maxTokens": 1000,
+                    "temperature": 0.1,
+                    "topP": 0.9,
+                },
+            )
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code")
+
+            if error_code in {
+                "ThrottlingException",
+                "ServiceUnavailableException",
+            }:
+                raise SynthesisUnavailableError(
+                    "generation is temporarily unavailable"
+                ) from exc
+
+            raise
 
         content_blocks = (
             response
@@ -83,8 +99,8 @@ class BedrockGenerationBackend:
         ]
 
         if not answer_parts:
-            raise RuntimeError(
-                "generation backend returned no text"
+            raise SynthesisUnavailableError(
+                "generation returned no usable text"
             )
 
         return "\n".join(answer_parts)

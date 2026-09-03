@@ -1,6 +1,9 @@
+import os
 from functools import lru_cache
 from uuid import uuid4
 
+import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, Header, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -26,6 +29,14 @@ from arxiv_pipeline.retrieval.service import (
     PaperRetrievalService,
     RetrievalUnavailableError,
 )
+from arxiv_pipeline.synthesis.bedrock_backend import (
+    BedrockGenerationBackend,
+)
+from arxiv_pipeline.synthesis.service import (
+    CitationValidationError,
+    SynthesisService,
+    SynthesisUnavailableError,
+)
 
 
 app = FastAPI(
@@ -47,6 +58,39 @@ def get_bedrock_service() -> BedrockKnowledgeBaseService:
 def get_retrieval_service() -> PaperRetrievalService:
     return PaperRetrievalService(
         backend=get_bedrock_service(),
+    )
+
+
+@lru_cache
+def get_synthesis_service() -> SynthesisService:
+    region = os.getenv("AWS_REGION", "us-east-1")
+    model_id = os.getenv(
+        "BEDROCK_SYNTHESIS_MODEL_ID",
+        "amazon.nova-lite-v1:0",
+    )
+
+    aws_config = Config(
+        connect_timeout=3,
+        read_timeout=10,
+        retries={
+            "max_attempts": 3,
+            "mode": "standard",
+        },
+    )
+
+    client = boto3.client(
+        "bedrock-runtime",
+        region_name=region,
+        config=aws_config,
+    )
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id=model_id,
+    )
+
+    return SynthesisService(
+        backend=backend,
     )
 
 
@@ -204,18 +248,46 @@ def research(
             citations=[],
         )
 
+    synthesis_service = get_synthesis_service()
+
+    try:
+        synthesis_result = synthesis_service.synthesize(
+            question=request.question,
+            papers=papers,
+        )
+    except (
+        SynthesisUnavailableError,
+        CitationValidationError,
+    ):
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="RESEARCH_UNAVAILABLE",
+                message="Research service is temporarily unavailable.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=503,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
     citations = [
         WebsiteCitation(
             paper_id=paper.paper_id,
             arxiv_url=paper.arxiv_url,
             passage=paper.passage,
         )
-        for paper in papers
+        for paper in synthesis_result.cited_papers
     ]
 
     return ResearchResponse(
         request_id=request_id,
         question=request.question,
-        answer="Synthesis is not implemented yet.",
+        answer=synthesis_result.answer,
         citations=citations,
     )

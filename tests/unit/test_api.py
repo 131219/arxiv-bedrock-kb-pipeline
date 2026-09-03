@@ -192,24 +192,40 @@ def test_research_request_rejects_invalid_max_papers(invalid_max_papers):
 
 
 def test_research_endpoint_uses_shared_retrieval_service():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
     retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    paper = RetrievedPaper(
+        paper_id="2606.12345",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant transformer passage.",
+        arxiv_url="https://arxiv.org/abs/2606.12345",
+        source_uri="s3://bucket/2606.12345.md",
+        score=0.91,
+    )
 
     retrieval_service.search.return_value = [
-        RetrievedPaper(
-            paper_id="2606.12345",
-            archive_id="arXiv_pdf_2606_001",
-            year=2026,
-            month=6,
-            passage="Relevant transformer passage.",
-            arxiv_url="https://arxiv.org/abs/2606.12345",
-            source_uri="s3://bucket/2606.12345.md",
-            score=0.91,
-        )
+        paper,
     ]
 
-    with patch(
-        "arxiv_pipeline.api.main.get_retrieval_service",
-        return_value=retrieval_service,
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer="Transformer attention uses relevant evidence [2606.12345].",
+        cited_papers=[paper],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
     ):
         response = client.post(
             "/api/v1/research",
@@ -495,3 +511,214 @@ def test_research_returns_401_for_invalid_access_token():
     assert "Invalid access token" not in response.text
 
     retrieval_service.search.assert_not_called()
+
+
+def test_get_synthesis_service_builds_bedrock_generation_backend(monkeypatch):
+    monkeypatch.setenv(
+        "BEDROCK_SYNTHESIS_MODEL_ID",
+        "amazon.nova-lite-v1:0",
+    )
+    monkeypatch.setenv(
+        "AWS_REGION",
+        "us-east-1",
+    )
+
+    with patch("arxiv_pipeline.api.main.boto3.client") as boto3_client:
+        from arxiv_pipeline.api.main import get_synthesis_service
+
+        get_synthesis_service.cache_clear()
+
+        service = get_synthesis_service()
+
+        boto3_client.assert_called_once()
+
+        _, kwargs = boto3_client.call_args
+
+        assert boto3_client.call_args.args[0] == "bedrock-runtime"
+        assert kwargs["region_name"] == "us-east-1"
+
+        assert service._backend._model_id == "amazon.nova-lite-v1:0"
+
+        get_synthesis_service.cache_clear()
+
+
+def test_research_endpoint_synthesizes_answer_and_returns_only_cited_papers():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    paper_one = RetrievedPaper(
+        paper_id="2606.11111",
+        passage="Sparse attention reduces computation.",
+        arxiv_url="https://arxiv.org/abs/2606.11111",
+    )
+
+    paper_two = RetrievedPaper(
+        paper_id="2606.22222",
+        passage="Another method reduces memory use.",
+        arxiv_url="https://arxiv.org/abs/2606.22222",
+    )
+
+    retrieval_service.search.return_value = [
+        paper_one,
+        paper_two,
+    ]
+
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer=(
+            "Sparse attention can reduce computation "
+            "[2606.11111]."
+        ),
+        cited_papers=[
+            paper_one,
+        ],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How can attention be more efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["answer"] == (
+        "Sparse attention can reduce computation "
+        "[2606.11111]."
+    )
+
+    assert body["citations"] == [
+        {
+            "paper_id": "2606.11111",
+            "arxiv_url": "https://arxiv.org/abs/2606.11111",
+            "passage": "Sparse attention reduces computation.",
+        }
+    ]
+
+    synthesis_service.synthesize.assert_called_once_with(
+        question="How can attention be more efficient?",
+        papers=[
+            paper_one,
+            paper_two,
+        ],
+    )
+
+
+def test_research_returns_503_when_synthesis_is_unavailable():
+    from arxiv_pipeline.synthesis.service import SynthesisUnavailableError
+
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    paper = RetrievedPaper(
+        paper_id="2606.11111",
+        passage="Relevant evidence.",
+        arxiv_url="https://arxiv.org/abs/2606.11111",
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.side_effect = SynthesisUnavailableError(
+        "generation is temporarily unavailable"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How can attention be more efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 503
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "RESEARCH_UNAVAILABLE",
+        "message": "Research service is temporarily unavailable.",
+    }
+
+    assert "generation is temporarily unavailable" not in response.text
+
+
+def test_research_returns_503_when_generated_citations_are_invalid():
+    from arxiv_pipeline.synthesis.service import CitationValidationError
+
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    paper = RetrievedPaper(
+        paper_id="2606.11111",
+        passage="Relevant evidence.",
+        arxiv_url="https://arxiv.org/abs/2606.11111",
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.side_effect = CitationValidationError(
+        "unsupported citation: 9999.99999"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How can attention be more efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 503
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "RESEARCH_UNAVAILABLE",
+        "message": "Research service is temporarily unavailable.",
+    }
+
+    assert "unsupported citation" not in response.text

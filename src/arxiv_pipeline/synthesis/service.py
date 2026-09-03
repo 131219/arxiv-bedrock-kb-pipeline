@@ -5,7 +5,15 @@ from arxiv_pipeline.retrieval.models import RetrievedPaper
 from arxiv_pipeline.synthesis.models import SynthesisResult
 
 
-class CitationValidationError(Exception):
+class SynthesisError(Exception):
+    """Base error for synthesis failures."""
+
+
+class SynthesisUnavailableError(SynthesisError):
+    """Raised when the generation dependency is temporarily unavailable."""
+
+
+class CitationValidationError(SynthesisError):
     """Raised when generated citations cannot be safely validated."""
 
 

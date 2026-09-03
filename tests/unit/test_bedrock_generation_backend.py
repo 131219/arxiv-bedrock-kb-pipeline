@@ -1,9 +1,13 @@
 from unittest.mock import MagicMock
 
+import pytest
+from botocore.exceptions import ClientError
+
 from arxiv_pipeline.retrieval.models import RetrievedPaper
 from arxiv_pipeline.synthesis.bedrock_backend import (
     BedrockGenerationBackend,
 )
+from arxiv_pipeline.synthesis.service import SynthesisUnavailableError
 
 
 def make_paper(
@@ -91,7 +95,10 @@ def test_generate_rejects_model_response_without_text():
         model_id="test-model",
     )
 
-    try:
+    with pytest.raises(
+        SynthesisUnavailableError,
+        match="generation returned no usable text",
+    ):
         backend.generate(
             question="Explain attention",
             papers=[
@@ -101,9 +108,100 @@ def test_generate_rejects_model_response_without_text():
                 )
             ],
         )
-    except RuntimeError as exc:
-        assert str(exc) == (
-            "generation backend returned no text"
+
+
+def test_generate_translates_throttling_into_synthesis_unavailable():
+    client = MagicMock()
+
+    client.converse.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ThrottlingException",
+                "Message": "Rate exceeded",
+            }
+        },
+        "Converse",
+    )
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id="test-model",
+    )
+
+    with pytest.raises(
+        SynthesisUnavailableError,
+        match="generation is temporarily unavailable",
+    ):
+        backend.generate(
+            question="Explain attention",
+            papers=[
+                make_paper(
+                    "2606.11111",
+                    "Relevant evidence.",
+                )
+            ],
         )
-    else:
-        raise AssertionError("Expected RuntimeError")
+
+
+def test_generate_translates_service_unavailable_into_synthesis_unavailable():
+    client = MagicMock()
+
+    client.converse.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ServiceUnavailableException",
+                "Message": "Service temporarily unavailable",
+            }
+        },
+        "Converse",
+    )
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id="test-model",
+    )
+
+    with pytest.raises(
+        SynthesisUnavailableError,
+        match="generation is temporarily unavailable",
+    ):
+        backend.generate(
+            question="Explain attention",
+            papers=[
+                make_paper(
+                    "2606.11111",
+                    "Relevant evidence.",
+                )
+            ],
+        )
+
+
+def test_generate_translates_empty_model_response_into_synthesis_unavailable():
+    client = MagicMock()
+
+    client.converse.return_value = {
+        "output": {
+            "message": {
+                "content": [],
+            }
+        }
+    }
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id="test-model",
+    )
+
+    with pytest.raises(
+        SynthesisUnavailableError,
+        match="generation returned no usable text",
+    ):
+        backend.generate(
+            question="Explain attention",
+            papers=[
+                make_paper(
+                    "2606.11111",
+                    "Relevant evidence.",
+                )
+            ],
+        )

@@ -2090,3 +2090,136 @@ Next work:
 10. run a real backend end-to-end test
 
 Do not modify the ChatGPT/MCP synthesis behavior.
+
+---
+
+## Website synthesis wired into research API - 2026-09-02
+
+### Status
+
+The website research endpoint now performs real synthesis after shared
+Bedrock Knowledge Base retrieval.
+
+`POST /api/v1/research` no longer returns the placeholder:
+
+`Synthesis is not implemented yet.`
+
+The website path is now:
+
+Browser/API request
+→ Cognito access-token validation
+→ PaperRetrievalService
+→ Bedrock Knowledge Base
+→ SynthesisService
+→ BedrockGenerationBackend
+→ citation validation
+→ ResearchResponse
+
+### Bedrock synthesis model configuration
+
+Added cached `get_synthesis_service()` wiring.
+
+Current configuration:
+
+- region from `AWS_REGION`
+- model from `BEDROCK_SYNTHESIS_MODEL_ID`
+- development default: `amazon.nova-lite-v1:0`
+- Bedrock Runtime client uses:
+  - 3 second connect timeout
+  - 10 second read timeout
+  - standard retries
+  - maximum 3 attempts
+
+The model is configuration-driven rather than embedded in synthesis
+business logic.
+
+A real read/inference test against Amazon Bedrock succeeded with
+`amazon.nova-lite-v1:0`.
+
+### Research endpoint synthesis
+
+When retrieval returns evidence, `/api/v1/research` now:
+
+1. passes the retrieved `RetrievedPaper` objects to `SynthesisService`
+2. generates an answer through the configured Bedrock backend
+3. validates model citations
+4. returns the generated answer
+5. exposes only papers actually cited by the answer
+
+Retrieved but uncited papers remain internal and are not returned in the
+public citation list.
+
+The existing no-evidence behavior is unchanged:
+
+- HTTP 200
+- explicit insufficient-evidence answer
+- empty citations
+- no model generation call required for that path
+
+### Generation failure hardening
+
+Added typed synthesis errors:
+
+- `SynthesisError`
+- `SynthesisUnavailableError`
+- `CitationValidationError`
+
+Bedrock generation now translates temporary generation failures including:
+
+- `ThrottlingException`
+- `ServiceUnavailableException`
+
+into `SynthesisUnavailableError`.
+
+A Bedrock response containing no usable text is also treated as a typed
+synthesis-unavailable failure rather than leaking a generic RuntimeError.
+
+### Public API failure behavior
+
+The research endpoint now maps:
+
+- `SynthesisUnavailableError`
+- `CitationValidationError`
+
+to:
+
+- HTTP 503
+- `RESEARCH_UNAVAILABLE`
+- generic public message
+- no internal Bedrock or citation-validation details exposed
+
+`X-Request-ID` and `Cache-Control: no-store` remain present.
+
+### Validation
+
+Focused API suite:
+
+- 26 passed
+
+Full project suite:
+
+- 89 passed
+- 5 existing SWIG/PyMuPDF deprecation warnings
+
+Ruff:
+
+- clean
+
+### AWS changes
+
+No infrastructure stack changes were made during this milestone.
+
+A small direct Bedrock Runtime inference call was used only to confirm that
+`amazon.nova-lite-v1:0` can be invoked successfully from the current AWS
+account/profile.
+
+### Next
+
+1. tighten citation parsing so ordinary bracketed text is not accidentally
+   treated as a paper citation
+2. run a real end-to-end `/api/v1/research` request using KB retrieval and
+   Bedrock synthesis together
+3. finish remaining stable API error-contract behavior
+4. create/configure the website-specific Cognito app client
+5. add deployment IAM/environment configuration for website synthesis
+6. continue toward frontend/private beta
