@@ -2270,3 +2270,99 @@ Focused synthesis service tests:
    - Nova Lite synthesis
    - citation validation
    - final `ResearchResponse`
+
+---
+
+## Real website research API E2E proven - 2026-09-02
+
+### Status
+
+The standalone website backend research path has now been validated end to end
+against real AWS services.
+
+Successful path:
+
+Cognito access token
+→ FastAPI `POST /api/v1/research`
+→ Cognito JWT verification
+→ shared `PaperRetrievalService`
+→ Amazon Bedrock Knowledge Base
+→ `SynthesisService`
+→ `BedrockGenerationBackend`
+→ Amazon Nova Lite
+→ citation validation
+→ `ResearchResponse`
+
+### Real test question
+
+`What approaches improve transformer attention efficiency?`
+
+Configuration:
+
+- region: `us-east-1`
+- Knowledge Base: `L5V7IRHDAG`
+- synthesis model: `amazon.nova-lite-v1:0`
+- max papers: 5
+- Cognito terminal development client used for the local E2E
+
+The request returned HTTP 200 with:
+
+- a real synthesized multi-paper research answer
+- validated inline arXiv citations
+- four public citation objects
+- public arXiv links
+- retrieved evidence passages
+
+Returned cited paper IDs included:
+
+- `2606.02836`
+- `2606.04833`
+- `2606.04302`
+- `2606.03569`
+
+This proves the complete website RAG backend works with real AWS retrieval and
+generation rather than mocks or placeholder synthesis.
+
+### Local Cognito verification note
+
+Local Python initially failed while fetching Cognito JWKS with:
+
+`SSL: CERTIFICATE_VERIFY_FAILED`
+
+The Cognito token itself was confirmed valid.
+
+For local development, installing `certifi` and setting:
+
+`SSL_CERT_FILE=$(python -m certifi)`
+
+allowed PyJWT's JWKS client to verify the Cognito access token successfully.
+
+This was a local Python certificate-chain issue, not an AWS Cognito
+configuration failure.
+
+No production authentication bypass was introduced.
+
+### Citation UX observation
+
+The generated answer correctly used website arXiv citations such as
+`[2606.02836]`.
+
+However, retrieved research passages can themselves contain paper-local
+reference markers such as `[7]`, `[19]`, and `[21]`. Nova may reproduce those
+markers in generated prose.
+
+The current citation validator correctly ignores these because it recognizes
+only arXiv-style IDs, but they could still be confusing in the website UI.
+
+A future hardening step should ensure the final public answer presents only
+the website's canonical `[paper_id]` citation format.
+
+### Next
+
+1. harden public answer citation formatting so source-local references such as
+   `[7]` do not appear as ambiguous website citations
+2. finish remaining stable API error-contract behavior
+3. create the website-specific Cognito app client
+4. add production deployment IAM/environment configuration
+5. configure CORS for the selected frontend origin
+6. build/deploy the frontend and begin private-beta testing
