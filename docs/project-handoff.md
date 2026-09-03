@@ -2223,3 +2223,50 @@ account/profile.
 4. create/configure the website-specific Cognito app client
 5. add deployment IAM/environment configuration for website synthesis
 6. continue toward frontend/private beta
+
+---
+
+## Website citation parsing tightened - 2026-09-02
+
+### Status
+
+Citation parsing in `SynthesisService.validate_answer()` now recognizes only
+arXiv-style citation markers instead of treating all bracketed text as a
+citation.
+
+Examples recognized:
+
+- `[2606.11111]`
+- `[1234.5678]`
+- versioned IDs such as `[2606.11111v2]`
+
+Ordinary bracketed prose such as `[note]` is ignored and no longer causes a
+false `CitationValidationError`.
+
+### Why this matters
+
+The previous parser used a broad bracket matcher:
+
+`[anything]`
+
+That could incorrectly interpret normal prose as a research citation and turn
+an otherwise valid generated answer into `RESEARCH_UNAVAILABLE`.
+
+The parser is now aligned with the website citation contract, which expects
+inline arXiv paper IDs.
+
+### Validation
+
+Focused synthesis service tests:
+
+- 5 passed
+
+### Next
+
+1. run the full project test suite and Ruff
+2. perform a real end-to-end `/api/v1/research` request:
+   - Cognito authentication
+   - Bedrock Knowledge Base retrieval
+   - Nova Lite synthesis
+   - citation validation
+   - final `ResearchResponse`

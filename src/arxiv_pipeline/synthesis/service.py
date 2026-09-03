@@ -45,7 +45,10 @@ class SynthesisService:
         cited_paper_ids: list[str] = []
         seen_paper_ids: set[str] = set()
 
-        for paper_id in re.findall(r"\[([^\[\]]+)\]", answer):
+        for paper_id in re.findall(
+            r"\[((?:\d{4}\.\d{4,5})(?:v\d+)?)\]",
+            answer,
+        ):
             if paper_id not in papers_by_id:
                 raise CitationValidationError(
                     f"unsupported citation: {paper_id}"

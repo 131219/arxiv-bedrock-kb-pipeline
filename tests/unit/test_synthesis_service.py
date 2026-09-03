@@ -117,3 +117,26 @@ def test_synthesize_uses_generation_backend_and_validates_answer():
     ] == [
         "2606.11111",
     ]
+
+
+def test_validate_answer_ignores_non_citation_bracketed_text():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+    ]
+
+    result = service.validate_answer(
+        answer=(
+            "Sparse attention reduces computation "
+            "[2606.11111]. See [note] for additional context."
+        ),
+        papers=papers,
+    )
+
+    assert [
+        paper.paper_id
+        for paper in result.cited_papers
+    ] == [
+        "2606.11111",
+    ]
