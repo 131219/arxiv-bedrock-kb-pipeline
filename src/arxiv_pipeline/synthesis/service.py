@@ -37,6 +37,8 @@ class SynthesisService:
         answer: str,
         papers: list[RetrievedPaper],
     ) -> SynthesisResult:
+        answer = re.sub(r"\s*\[\d+\]", "", answer)
+
         papers_by_id = {
             paper.paper_id: paper
             for paper in papers

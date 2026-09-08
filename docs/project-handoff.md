@@ -2366,3 +2366,36 @@ the website's canonical `[paper_id]` citation format.
 4. add production deployment IAM/environment configuration
 5. configure CORS for the selected frontend origin
 6. build/deploy the frontend and begin private-beta testing
+
+---
+
+## Public citation output hardened - 2026-09-08
+
+### Status
+
+Public synthesized answers now remove source-local numeric reference markers
+such as `[7]`, `[19]`, and `[21]` before returning the final response.
+
+Canonical website citations such as `[2606.02836]` remain unchanged and are
+still validated against retrieved arXiv paper IDs.
+
+### Why this matters
+
+Retrieved paper passages can contain their own bibliography reference markers.
+The model may reproduce those markers in generated prose, which can confuse
+users because they look like website citations.
+
+The synthesis layer now removes those source-local numeric markers while
+preserving canonical arXiv citation markers.
+
+### Validation
+
+Focused synthesis service tests:
+
+- 6 passed
+
+### Next
+
+1. run full project tests and Ruff
+2. commit this backend-hardening milestone
+3. begin the minimal frontend so the product can be used visually in a browser

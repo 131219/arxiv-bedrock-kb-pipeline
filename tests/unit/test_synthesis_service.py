@@ -140,3 +140,31 @@ def test_validate_answer_ignores_non_citation_bracketed_text():
     ] == [
         "2606.11111",
     ]
+
+
+def test_validate_answer_removes_source_local_numeric_references():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.02836"),
+    ]
+
+    result = service.validate_answer(
+        answer=(
+            "MobileBERT [7] and SqueezeBERT [19] improve latency "
+            "[2606.02836]."
+        ),
+        papers=papers,
+    )
+
+    assert result.answer == (
+        "MobileBERT and SqueezeBERT improve latency "
+        "[2606.02836]."
+    )
+
+    assert [
+        paper.paper_id
+        for paper in result.cited_papers
+    ] == [
+        "2606.02836",
+    ]
