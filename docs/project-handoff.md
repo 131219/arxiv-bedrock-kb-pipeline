@@ -2399,3 +2399,171 @@ Focused synthesis service tests:
 1. run full project tests and Ruff
 2. commit this backend-hardening milestone
 3. begin the minimal frontend so the product can be used visually in a browser
+
+---
+
+## First working research website UI - 2026-09-08
+
+### Status
+
+A local React + TypeScript frontend is now working against the real
+`POST /api/v1/research` backend.
+
+The complete browser path has been validated:
+
+Browser
+→ React/Vite frontend
+→ Vite `/api` development proxy
+→ FastAPI
+→ Cognito access-token verification
+→ PaperRetrievalService
+→ Amazon Bedrock Knowledge Base
+→ SynthesisService
+→ Amazon Nova Lite
+→ citation validation
+→ browser-rendered research answer and evidence cards
+
+This is the first usable visual version of the standalone arXiv Research
+Assistant product.
+
+### Frontend stack
+
+Created a new:
+
+`frontend/`
+
+using:
+
+- React
+- TypeScript
+- Vite
+- react-markdown
+
+The frontend production build succeeds.
+
+Local development currently uses:
+
+- frontend: `http://localhost:5173`
+- backend: `http://127.0.0.1:8001`
+
+Vite proxies:
+
+`/api/*`
+
+to the local FastAPI backend, avoiding the need for CORS configuration during
+local development.
+
+### Current UI
+
+The frontend currently provides:
+
+- research-question textarea
+- configurable `max_papers`
+- Research button
+- loading state
+- safe API error display
+- synthesized research answer
+- supporting-source count
+- evidence cards
+- public arXiv paper links
+- responsive layout
+- Markdown rendering for generated answers
+
+### Local authentication
+
+The first local frontend uses a temporary Cognito access-token input.
+
+The token:
+
+- exists only in React component state
+- is not stored in localStorage
+- is intended only for development
+
+This will be replaced by a real Cognito login flow before deployment/private
+beta.
+
+### Real browser E2E
+
+A real browser research request successfully returned a synthesized answer for:
+
+`What approaches improve transformer attention efficiency?`
+
+The UI rendered:
+
+- a grounded multi-paper answer
+- four cited research papers
+- validated canonical arXiv citations
+- retrieved evidence passages
+- clickable arXiv links
+
+This proves that the complete browser-to-AWS research path works end to end.
+
+### Citation behavior
+
+The previous public-answer hardening is visible in the frontend:
+
+source-local numeric markers such as:
+
+- `[7]`
+- `[19]`
+- `[21]`
+
+are removed from synthesized public answers.
+
+Canonical website citations such as:
+
+`[2606.02836]`
+
+remain intact.
+
+Raw evidence cards may still contain source-local bibliography markers because
+they display retrieved paper passages rather than synthesized public prose.
+
+### Local development environment notes
+
+The current Vite release requires Node:
+
+- `^20.19.0`, or
+- `>=22.12.0`
+
+The machine also had an obsolete Homebrew Node 21 installation linked against
+an older ICU library.
+
+Local frontend development is currently working with:
+
+`node@22`
+
+via:
+
+`/opt/homebrew/opt/node@22/bin`
+
+### Answer-quality observation
+
+The first real browser answers are grounded and correctly cited, but synthesis
+is currently more concise than desired for a research-assistant product.
+
+The existing Bedrock synthesis prompt specifies grounding and citation rules
+but does not yet explicitly require:
+
+- detailed explanation of each approach
+- mechanism / why the approach improves efficiency
+- evidence or quantitative findings when available
+- limitations and trade-offs
+- comparison across papers
+- multi-sentence synthesis per major approach
+
+The current generation limit is also:
+
+`maxTokens = 1000`
+
+### Next
+
+1. improve synthesis depth and research-answer quality
+2. strengthen the Bedrock prompt to request cross-paper synthesis,
+   mechanisms, evidence, and trade-offs
+3. evaluate an appropriate larger generation token budget
+4. regression-test citation validation after prompt changes
+5. finish remaining stable API error-contract behavior
+6. replace temporary token input with real website Cognito login
+7. deploy backend and frontend for private beta
+8. add retrieval/latency/citation-quality evaluation
