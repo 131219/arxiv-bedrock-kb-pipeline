@@ -276,6 +276,24 @@ def research(
             },
         )
 
+    except Exception:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="INTERNAL_ERROR",
+                message="An internal error occurred.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=500,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
     citations = [
         WebsiteCitation(
             paper_id=paper.paper_id,

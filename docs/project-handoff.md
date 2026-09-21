@@ -2666,3 +2666,67 @@ validation.
 5. configure production CORS
 6. deploy backend and frontend
 7. measure retrieval quality, citation faithfulness, latency, and cost
+
+---
+
+## Website API error contract hardened - 2026-09-21
+
+### Status
+
+The public website research endpoint now has a stable error contract across both
+retrieval and synthesis failures.
+
+`POST /api/v1/research` preserves:
+
+- `X-Request-ID` on success and handled failures
+- `Cache-Control: no-store`
+- sanitized public error responses
+- no leakage of internal exception messages
+
+### Failure mapping
+
+Expected research-service failures return:
+
+- HTTP `503`
+- error code `RESEARCH_UNAVAILABLE`
+- message `Research service is temporarily unavailable.`
+
+This includes controlled retrieval failures, malformed retrieval results,
+synthesis availability failures, and citation validation failures.
+
+Unexpected internal failures return:
+
+- HTTP `500`
+- error code `INTERNAL_ERROR`
+- message `An internal error occurred.`
+
+Unexpected synthesis exceptions are now caught explicitly instead of escaping
+through FastAPI/Starlette.
+
+### TDD regression coverage
+
+Added coverage proving that an unexpected synthesis exception:
+
+- returns HTTP `500`
+- returns the stable `INTERNAL_ERROR` schema
+- includes the request ID
+- preserves `Cache-Control: no-store`
+- does not expose the internal exception message
+
+### Validation
+
+- focused API tests passed
+- full pytest suite passed
+- Ruff passed
+
+### Next product-quality work
+
+Before production deployment:
+
+1. add a synthesis guardrail for primary-vs-secondary research attribution
+2. build a small retrieval-quality evaluation set
+3. diagnose observed retrieval topic drift before deciding whether reranking,
+   query rewriting, or retrieval configuration changes are justified
+
+Do not add a reranker solely based on one qualitative failure case; establish a
+retrieval baseline first.

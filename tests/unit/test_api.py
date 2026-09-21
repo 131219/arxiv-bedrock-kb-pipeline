@@ -722,3 +722,61 @@ def test_research_returns_503_when_generated_citations_are_invalid():
     }
 
     assert "unsupported citation" not in response.text
+
+
+def test_research_returns_500_for_unexpected_synthesis_error():
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    paper = RetrievedPaper(
+        paper_id="2606.12345",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant transformer passage.",
+        arxiv_url="https://arxiv.org/abs/2606.12345",
+        source_uri="s3://bucket/2606.12345.md",
+        score=0.91,
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.side_effect = RuntimeError(
+        "sensitive synthesis failure"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 500
+
+    body = response.json()
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    assert body["error"] == {
+        "code": "INTERNAL_ERROR",
+        "message": "An internal error occurred.",
+    }
+
+    assert "sensitive synthesis failure" not in response.text
