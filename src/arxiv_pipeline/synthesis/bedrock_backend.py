@@ -52,7 +52,11 @@ class BedrockGenerationBackend:
             "14. Never infer, transform, or combine numerical results.\n"
             "15. Reproduce quantitative findings only when the exact metric and value are explicitly supported by the evidence.\n"
             "16. Do not assign a number to a different metric than the source states.\n"
-            "17. Every factual conclusion or comparison must have a supporting citation.\n\n"
+            "17. Every factual conclusion or comparison must have a supporting citation.\n"
+            "18. Do not imply that a retrieved paper originally introduced a method "
+            "unless the evidence explicitly supports that attribution.\n"
+            "19. If the evidence discusses or cites prior work, describe the retrieved "
+            "paper as discussing, reviewing, evaluating, or reporting that prior work.\n\n"
             f"Question:\n{question}\n\n"
             f"Evidence:\n{sources}"
         )

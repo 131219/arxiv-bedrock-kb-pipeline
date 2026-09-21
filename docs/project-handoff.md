@@ -2730,3 +2730,51 @@ Before production deployment:
 
 Do not add a reranker solely based on one qualitative failure case; establish a
 retrieval baseline first.
+
+---
+
+## Secondary-citation attribution guardrail - 2026-09-21
+
+### Status
+
+The synthesis prompt now explicitly distinguishes evidence support from
+primary-source attribution.
+
+Added generation rules:
+
+- do not imply that a retrieved paper originally introduced a method unless the
+  provided evidence explicitly supports that attribution
+- when a retrieved passage discusses or cites prior work, describe the retrieved
+  paper as discussing, reviewing, evaluating, or reporting that prior work
+
+This addresses the failure mode where a retrieved survey or related paper could
+support a factual statement about prior work while being incorrectly presented
+as the paper that originated that method.
+
+### Scope
+
+This is intentionally a prompt-level grounding guardrail.
+
+No regex or deterministic validator was added because determining whether a
+claim is about a paper's own contribution versus cited prior work requires
+semantic interpretation.
+
+Full claim-level attribution and entailment evaluation remains part of the
+later research-quality evaluation milestone.
+
+### Validation
+
+Added:
+
+- `test_build_prompt_prevents_false_primary_source_attribution`
+
+The new test follows TDD:
+
+- failed before the prompt change
+- passed after adding the two attribution rules
+
+### Next step
+
+Build a small retrieval-quality evaluation set and inspect retrieval behavior
+before deciding whether reranking, query rewriting, metadata filtering, or other
+retrieval changes are justified.

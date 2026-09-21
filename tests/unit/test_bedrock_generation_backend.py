@@ -248,3 +248,33 @@ def test_build_prompt_requests_deep_cross_paper_research_synthesis():
     assert "[2606.22222]" in prompt
     assert "Sparse attention reduces the number of attention operations." in prompt
     assert "KV-cache optimization reduces repeated inference work." in prompt
+
+
+def test_build_prompt_prevents_false_primary_source_attribution():
+    backend = BedrockGenerationBackend(
+        client=MagicMock(),
+        model_id="test-model",
+    )
+
+    papers = [
+        make_paper(
+            "2606.11111",
+            "Prior work such as DistilBERT [21] reported faster inference.",
+        ),
+    ]
+
+    prompt = backend._build_prompt(
+        question="What improves transformer efficiency?",
+        papers=papers,
+    )
+
+    assert (
+        "Do not imply that a retrieved paper originally introduced a method "
+        "unless the evidence explicitly supports that attribution"
+        in prompt
+    )
+    assert (
+        "If the evidence discusses or cites prior work, describe the retrieved "
+        "paper as discussing, reviewing, evaluating, or reporting that prior work"
+        in prompt
+    )
