@@ -2567,3 +2567,102 @@ The current generation limit is also:
 6. replace temporary token input with real website Cognito login
 7. deploy backend and frontend for private beta
 8. add retrieval/latency/citation-quality evaluation
+
+---
+
+## Research synthesis quality hardened - 2026-09-21
+
+### Status
+
+The website synthesis path now produces substantially deeper, more useful
+research answers while preserving deterministic citation safeguards.
+
+The generation prompt was expanded to request:
+
+- explanation of how each major approach works
+- why the approach improves efficiency
+- quantitative findings when explicitly supported
+- limitations and trade-offs when supported
+- cross-paper comparison
+- 2-4 sentences per major approach
+- synthesis across papers instead of passage-by-passage summaries
+
+The Bedrock generation budget was increased from:
+
+`maxTokens = 1000`
+
+to:
+
+`maxTokens = 1600`
+
+### Citation-quality prompt rules
+
+The generation prompt now additionally requires:
+
+- every major approach to include a canonical `[paper_id]` citation
+- citations to appear directly after supported claims
+- quantitative findings to always be cited
+- numerical results not to be inferred, transformed, or combined
+- exact metrics and values to be preserved from retrieved evidence
+- factual conclusions/comparisons to be supported by citations
+
+### Deterministic validation
+
+`SynthesisService.validate_answer()` now additionally rejects:
+
+- numbered research items without a canonical arXiv citation
+- quantitative claims such as percentages or `Nx` values without a
+  canonical arXiv citation
+
+Existing validation remains in place for:
+
+- unsupported paper IDs
+- generated answers containing no citations
+- source-local numeric bibliography markers such as `[7]`, `[19]`, `[21]`
+
+### Browser E2E validation
+
+The research question:
+
+`What approaches improve transformer attention efficiency?`
+
+was retested through the full browser path.
+
+The final answer contained five grounded approaches and four supporting papers:
+
+- `2606.02836`
+- `2606.04833`
+- `2606.04302`
+- `2606.03569`
+
+The previous DistilBERT faithfulness issue was resolved.
+
+The answer now correctly states that the retrieved evidence reports:
+
+- 97% of original performance preserved
+- 60% faster runtime
+
+It no longer incorrectly assigns the 60% figure to model-size reduction.
+
+All numbered approaches contained canonical paper citations and the evidence
+cards matched the papers cited in the generated answer.
+
+### Known limitation
+
+Current deterministic validation verifies citation format and selected citation
+coverage properties, but it does not prove semantic entailment of every
+generated sentence against the cited evidence.
+
+Full claim-level faithfulness evaluation should be handled in the later
+evaluation milestone rather than by increasingly brittle regular-expression
+validation.
+
+### Next
+
+1. finish stable website API error-contract behavior
+2. add rate limiting
+3. create the dedicated website Cognito app client
+4. replace the temporary development token input with real login/logout
+5. configure production CORS
+6. deploy backend and frontend
+7. measure retrieval quality, citation faithfulness, latency, and cost

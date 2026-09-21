@@ -39,6 +39,34 @@ class SynthesisService:
     ) -> SynthesisResult:
         answer = re.sub(r"\s*\[\d+\]", "", answer)
 
+        citation_pattern = (
+            r"\[((?:\d{4}\.\d{4,5})(?:v\d+)?)\]"
+        )
+
+        numbered_items = re.findall(
+            r"(?ms)^\s*\d+\.\s+(.+?)(?=^\s*\d+\.\s+|\Z)",
+            answer,
+        )
+
+        for item in numbered_items:
+            if not re.search(citation_pattern, item):
+                raise CitationValidationError(
+                    "numbered research item contains no citation"
+                )
+
+        sentences = re.split(r"(?<=[.!?])\s+", answer)
+
+        for sentence in sentences:
+            if re.search(
+                r"\b\d+(?:\.\d+)?\s*(?:%|x)(?=\s|[.,;:!?)]|$)",
+                sentence,
+                re.IGNORECASE,
+            ):
+                if not re.search(citation_pattern, sentence):
+                    raise CitationValidationError(
+                        "quantitative claim contains no citation"
+                    )
+
         papers_by_id = {
             paper.paper_id: paper
             for paper in papers
@@ -48,7 +76,7 @@ class SynthesisService:
         seen_paper_ids: set[str] = set()
 
         for paper_id in re.findall(
-            r"\[((?:\d{4}\.\d{4,5})(?:v\d+)?)\]",
+            citation_pattern,
             answer,
         ):
             if paper_id not in papers_by_id:

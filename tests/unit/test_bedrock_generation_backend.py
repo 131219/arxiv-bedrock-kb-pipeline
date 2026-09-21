@@ -69,6 +69,7 @@ def test_generate_builds_grounded_prompt_and_returns_model_text():
     _, kwargs = client.converse.call_args
 
     assert kwargs["modelId"] == "test-model"
+    assert kwargs["inferenceConfig"]["maxTokens"] == 1600
 
     prompt = kwargs["messages"][0]["content"][0]["text"]
 
@@ -205,3 +206,45 @@ def test_generate_translates_empty_model_response_into_synthesis_unavailable():
                 )
             ],
         )
+
+
+def test_build_prompt_requests_deep_cross_paper_research_synthesis():
+    backend = BedrockGenerationBackend(
+        client=MagicMock(),
+        model_id="test-model",
+    )
+
+    papers = [
+        make_paper(
+            "2606.11111",
+            "Sparse attention reduces the number of attention operations.",
+        ),
+        make_paper(
+            "2606.22222",
+            "KV-cache optimization reduces repeated inference work.",
+        ),
+    ]
+
+    prompt = backend._build_prompt(
+        question="How can transformer attention be made more efficient?",
+        papers=papers,
+    )
+
+    assert "explain how each major approach works" in prompt
+    assert "why it improves efficiency" in prompt
+    assert "quantitative findings" in prompt
+    assert "limitations or trade-offs" in prompt
+    assert "compare related approaches across papers" in prompt.lower()
+    assert "2-4 sentences per major approach" in prompt
+    assert "Every major approach must include at least one exact [paper_id] citation" in prompt
+    assert "Place citations directly after the claims they support" in prompt
+    assert "Never present a quantitative finding without a citation" in prompt
+    assert "Never infer, transform, or combine numerical results" in prompt
+    assert "Reproduce quantitative findings only when the exact metric and value are explicitly supported by the evidence" in prompt
+    assert "Do not assign a number to a different metric than the source states" in prompt
+    assert "Every factual conclusion or comparison must have a supporting citation" in prompt
+
+    assert "[2606.11111]" in prompt
+    assert "[2606.22222]" in prompt
+    assert "Sparse attention reduces the number of attention operations." in prompt
+    assert "KV-cache optimization reduces repeated inference work." in prompt

@@ -37,7 +37,22 @@ class BedrockGenerationBackend:
             "1. Do not use facts that are not supported by the evidence.\n"
             "2. Cite research claims using exact [paper_id] citations.\n"
             "3. Only cite paper IDs provided below.\n"
-            "4. If the evidence is insufficient, say so clearly.\n\n"
+            "4. If the evidence is insufficient, say so clearly.\n"
+            "5. For each major approach, explain how each major approach works "
+            "and why it improves efficiency.\n"
+            "6. Include quantitative findings when they are present in the evidence.\n"
+            "7. Discuss limitations or trade-offs when supported by the evidence.\n"
+            "8. Compare related approaches across papers when the evidence allows it.\n"
+            "9. Use 2-4 sentences per major approach rather than a one-line summary.\n"
+            "10. Synthesize the evidence across papers instead of simply listing "
+            "individual passages.\n"
+            "11. Every major approach must include at least one exact [paper_id] citation.\n"
+            "12. Place citations directly after the claims they support.\n"
+            "13. Never present a quantitative finding without a citation.\n"
+            "14. Never infer, transform, or combine numerical results.\n"
+            "15. Reproduce quantitative findings only when the exact metric and value are explicitly supported by the evidence.\n"
+            "16. Do not assign a number to a different metric than the source states.\n"
+            "17. Every factual conclusion or comparison must have a supporting citation.\n\n"
             f"Question:\n{question}\n\n"
             f"Evidence:\n{sources}"
         )
@@ -66,7 +81,7 @@ class BedrockGenerationBackend:
                     }
                 ],
                 inferenceConfig={
-                    "maxTokens": 1000,
+                    "maxTokens": 1600,
                     "temperature": 0.1,
                     "topP": 0.9,
                 },

@@ -168,3 +168,50 @@ def test_validate_answer_removes_source_local_numeric_references():
     ] == [
         "2606.02836",
     ]
+
+
+def test_validate_answer_rejects_uncited_numbered_research_item():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+        make_paper("2606.22222"),
+    ]
+
+    answer = """Approaches include:
+
+1. Sparse attention reduces computation [2606.11111].
+
+2. Model compression reduces inference cost.
+
+3. Cache optimization reduces repeated work [2606.22222].
+"""
+
+    with pytest.raises(
+        CitationValidationError,
+        match="numbered research item contains no citation",
+    ):
+        service.validate_answer(
+            answer=answer,
+            papers=papers,
+        )
+
+
+def test_validate_answer_rejects_uncited_quantitative_claim():
+    service = SynthesisService()
+
+    papers = [
+        make_paper("2606.11111"),
+    ]
+
+    with pytest.raises(
+        CitationValidationError,
+        match="quantitative claim contains no citation",
+    ):
+        service.validate_answer(
+            answer=(
+                "The method improves runtime by 60%. "
+                "The overall approach is supported [2606.11111]."
+            ),
+            papers=papers,
+        )
