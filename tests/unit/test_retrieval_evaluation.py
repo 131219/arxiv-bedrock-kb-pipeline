@@ -109,3 +109,45 @@ def test_run_retrieval_evaluation_writes_ranked_json(tmp_path):
         query="What approaches improve transformer attention efficiency?",
         max_papers=5,
     )
+
+
+def test_refine_retrieval_query_preserves_original_intent():
+    from arxiv_pipeline.retrieval.query_refinement import refine_retrieval_query
+
+    refined = refine_retrieval_query(
+        "What approaches improve transformer attention efficiency?"
+    )
+
+    assert "attention" in refined.lower()
+    assert "computational" in refined.lower() or "memory" in refined.lower()
+    assert refined != "What approaches improve transformer attention efficiency?"
+
+
+def test_refine_retrieval_query_handles_long_context_efficiency():
+    from arxiv_pipeline.retrieval.query_refinement import refine_retrieval_query
+
+    original = (
+        "What methods improve transformer efficiency "
+        "for long-context processing?"
+    )
+
+    refined = refine_retrieval_query(original)
+
+    assert refined != original
+    assert "long-context" in refined.lower()
+    assert (
+        "kv-cache" in refined.lower()
+        or "memory" in refined.lower()
+        or "attention" in refined.lower()
+    )
+
+
+def test_refine_retrieval_query_leaves_specific_query_unchanged():
+    from arxiv_pipeline.retrieval.query_refinement import refine_retrieval_query
+
+    original = (
+        "What techniques reduce KV-cache memory "
+        "during transformer inference?"
+    )
+
+    assert refine_retrieval_query(original) == original

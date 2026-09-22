@@ -780,3 +780,57 @@ def test_research_returns_500_for_unexpected_synthesis_error():
     }
 
     assert "sensitive synthesis failure" not in response.text
+
+
+def test_research_synthesis_receives_original_user_question():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    retrieval_service = MagicMock()
+    retrieval_service.search.return_value = [
+        RetrievedPaper(
+            paper_id="2606.00001",
+            archive_id="arxiv",
+            year=2026,
+            month=6,
+            passage="Relevant evidence.",
+            arxiv_url="https://arxiv.org/abs/2606.00001",
+            source_uri="s3://bucket/paper.md",
+            score=0.9,
+        )
+    ]
+
+    synthesis_service = MagicMock()
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer="Synthesized answer [2606.00001]",
+        cited_papers=retrieval_service.search.return_value,
+    )
+
+    original_question = (
+        "What approaches improve transformer attention efficiency?"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            json={
+                "question": original_question,
+                "max_papers": 5,
+            },
+            headers={"Authorization": "Bearer test-token"},
+        )
+
+    assert response.status_code == 200
+
+    synthesis_service.synthesize.assert_called_once()
+
+    _, kwargs = synthesis_service.synthesize.call_args
+    assert kwargs["question"] == original_question

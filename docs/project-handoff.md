@@ -2877,3 +2877,94 @@ Then decide whether the appropriate next intervention is:
 - metadata filtering
 - reranking
 - or no architecture change
+
+---
+
+## Deterministic retrieval-query refinement wired into shared retrieval - 2026-09-22
+
+### Motivation
+
+Live retrieval evaluation showed that specific technical queries such as KV-cache
+and sparse-attention questions retrieved strongly relevant evidence, while broader
+queries such as Transformer attention efficiency and long-context efficiency were
+more vulnerable to semantic topic drift.
+
+A controlled A/B experiment showed that intent-preserving query refinement
+materially improved retrieval relevance for the broad-query failure cases without
+requiring a reranker or additional model.
+
+### Implementation
+
+Added:
+
+- `src/arxiv_pipeline/retrieval/query_refinement.py`
+
+The refinement layer currently applies only to two measured broad-query classes:
+
+- Transformer attention-efficiency queries
+- Transformer long-context-efficiency queries
+
+Already-specific queries such as KV-cache memory reduction are intentionally
+left unchanged.
+
+`PaperRetrievalService.search()` now:
+
+1. receives the original user query
+2. derives a retrieval-only query using `refine_retrieval_query()`
+3. sends the refined query to the existing retrieval backend
+4. preserves all existing ranking, deduplication, validation, and result handling
+
+The refinement is deterministic and does not call an LLM.
+
+### Important separation
+
+The original user question remains the source of truth for synthesis.
+
+Architecture:
+
+user question
+→ retrieval refinement
+→ Bedrock Knowledge Base retrieval
+
+while independently:
+
+original user question
+→ SynthesisService
+
+The API-level test verifies that synthesis receives the original user question,
+not the refined retrieval query.
+
+### Validation coverage
+
+Added tests covering:
+
+- broad attention-efficiency queries are refined
+- broad long-context-efficiency queries are refined
+- specific KV-cache queries remain unchanged
+- `PaperRetrievalService` sends the refined query to its backend
+- already-specific queries reach the backend unchanged
+- synthesis receives the original user question
+
+### Current decision
+
+Do not add a reranker yet.
+
+Current evidence shows deterministic refinement materially improves the measured
+broad-query retrieval failures while avoiding another model, service dependency,
+latency source, and cost source.
+
+This does not prove retrieval quality is solved globally. The current rules are
+deliberately narrow and based only on measured failure cases.
+
+### Next step
+
+Continue production hardening after full validation.
+
+Remaining work includes:
+
+- rate limiting
+- dedicated website Cognito app client
+- real login/logout flow
+- production CORS and deployment/configuration gates
+- backend/frontend deployment
+- final retrieval/citation/latency/reliability/cost evaluation

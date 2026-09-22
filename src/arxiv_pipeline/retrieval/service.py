@@ -1,6 +1,7 @@
 from typing import Any, Protocol
 
 from arxiv_pipeline.retrieval.models import RetrievedPaper
+from arxiv_pipeline.retrieval.query_refinement import refine_retrieval_query
 
 
 class RetrievalError(Exception):
@@ -37,9 +38,11 @@ class PaperRetrievalService:
     ) -> list[RetrievedPaper]:
         candidate_count = min(max_papers * 3, 20)
 
+        retrieval_query = refine_retrieval_query(query)
+
         try:
             raw_results = self._backend.retrieve(
-                question=query,
+                question=retrieval_query,
                 number_of_results=candidate_count,
             )
         except Exception as exc:

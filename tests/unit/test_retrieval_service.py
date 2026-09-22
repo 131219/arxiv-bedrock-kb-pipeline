@@ -233,3 +233,54 @@ def test_search_wraps_backend_failure_in_retrieval_error():
         assert str(exc) == "paper retrieval failed"
     else:
         raise AssertionError("Expected RetrievalError")
+
+
+def test_search_refines_broad_attention_efficiency_query_before_backend_call():
+    backend = MagicMock()
+    backend.retrieve.return_value = []
+
+    service = PaperRetrievalService(backend=backend)
+
+    original_query = (
+        "What approaches improve transformer attention efficiency?"
+    )
+
+    service.search(
+        query=original_query,
+        max_papers=5,
+    )
+
+    backend.retrieve.assert_called_once()
+
+    _, kwargs = backend.retrieve.call_args
+
+    refined_query = kwargs["question"]
+
+    assert refined_query != original_query
+    assert "attention" in refined_query.lower()
+    assert (
+        "computational" in refined_query.lower()
+        or "memory" in refined_query.lower()
+    )
+
+
+def test_search_leaves_specific_kv_cache_query_unchanged():
+    backend = MagicMock()
+    backend.retrieve.return_value = []
+
+    service = PaperRetrievalService(backend=backend)
+
+    original_query = (
+        "What techniques reduce KV-cache memory "
+        "during transformer inference?"
+    )
+
+    service.search(
+        query=original_query,
+        max_papers=5,
+    )
+
+    backend.retrieve.assert_called_once_with(
+        question=original_query,
+        number_of_results=15,
+    )
