@@ -2778,3 +2778,102 @@ The new test follows TDD:
 Build a small retrieval-quality evaluation set and inspect retrieval behavior
 before deciding whether reranking, query rewriting, metadata filtering, or other
 retrieval changes are justified.
+
+---
+
+## Retrieval-quality baseline tooling and live evaluation - 2026-09-22
+
+### Status
+
+Added a small retrieval-quality evaluation framework without changing production
+retrieval behavior.
+
+New evaluation components:
+
+- `src/arxiv_pipeline/evaluation/retrieval.py`
+  - builds ranked retrieval evaluation records
+- `src/arxiv_pipeline/evaluation/queries.py`
+  - defines a fixed five-query baseline set
+- `src/arxiv_pipeline/evaluation/runner.py`
+  - executes queries through the existing `PaperRetrievalService`
+  - writes ranked paper IDs, scores, and passages to JSON
+- `src/arxiv_pipeline/evaluation/cli.py`
+  - read-only CLI for running the evaluation against the existing Bedrock
+    Knowledge Base
+- `tests/unit/test_retrieval_evaluation.py`
+  - validates ranked record construction
+  - validates unique evaluation query IDs
+  - validates JSON evaluation output
+
+### Current retrieval architecture
+
+The shared retrieval path remains unchanged:
+
+query
+→ Bedrock Knowledge Base semantic retrieval
+→ over-fetch up to 3x requested papers, capped at 20
+→ preserve Bedrock ranking
+→ deduplicate by paper_id
+→ return top unique papers
+
+No reranker, query rewriter, or new retrieval dependency has been added.
+
+### Live baseline
+
+The evaluation was run read-only against:
+
+- region: `us-east-1`
+- Bedrock Knowledge Base: `L5V7IRHDAG`
+- `max_papers=5`
+
+Local diagnostic output was written under `tmp/` and is intentionally not
+tracked.
+
+Qualitative findings:
+
+- KV-cache retrieval was strongly aligned with the query.
+- Sparse-attention retrieval was strongly aligned with the query.
+- Broader attention-efficiency retrieval showed topic drift into general
+  Transformer compression/model-efficiency material.
+- Long-context retrieval had one very strong result but several loosely related
+  Transformer/application results.
+- Parameter-efficient inference retrieval was mixed but contained several useful
+  results.
+
+These observations are a manual qualitative baseline, not formal retrieval
+metrics.
+
+### Engineering conclusion
+
+The current evidence suggests:
+
+- specific technical queries retrieve well
+- broader or ambiguous queries are more vulnerable to semantic topic drift
+
+Do not add reranking yet.
+
+The next experiment should compare original queries against controlled refined
+queries to determine whether query refinement materially improves retrieval
+before adding another model or service.
+
+### Validation
+
+- `99 passed`
+- Ruff passed
+- no production retrieval behavior changed
+
+### Next step
+
+Run an original-vs-refined retrieval A/B experiment for the broad queries,
+starting with:
+
+- transformer attention efficiency
+- long-context Transformer efficiency
+
+Then decide whether the appropriate next intervention is:
+
+- query rewriting/refinement
+- retrieval configuration tuning
+- metadata filtering
+- reranking
+- or no architecture change
