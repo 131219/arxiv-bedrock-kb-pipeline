@@ -2968,3 +2968,209 @@ Remaining work includes:
 - production CORS and deployment/configuration gates
 - backend/frontend deployment
 - final retrieval/citation/latency/reliability/cost evaluation
+
+---
+
+## Distributed authenticated research rate limiting - 2026-09-23
+
+### Status
+
+Production-grade rate limiting is now implemented for the authenticated website
+research API.
+
+`POST /api/v1/research` now rate-limits requests after Cognito access-token
+validation and before retrieval or synthesis.
+
+The limiter is keyed by the authenticated Cognito user's `sub` claim rather than
+by IP address.
+
+### Architecture
+
+Request path:
+
+Browser
+→ FastAPI
+→ Cognito access-token validation
+→ Cognito `sub`
+→ DynamoDB fixed-window rate limiter
+→ PaperRetrievalService
+→ SynthesisService
+
+The limiter is distributed and therefore works across multiple future API
+containers rather than relying on process-local memory.
+
+### Rate-limit implementation
+
+Added:
+
+- `src/arxiv_pipeline/api/rate_limit.py`
+
+The DynamoDB limiter uses an atomic conditional `UpdateItem`.
+
+Current configuration defaults:
+
+- maximum requests: `10`
+- window: `60` seconds
+
+Configuration:
+
+- `RESEARCH_RATE_LIMIT_TABLE_NAME`
+- `RESEARCH_RATE_LIMIT_MAX_REQUESTS`
+- `RESEARCH_RATE_LIMIT_WINDOW_SECONDS`
+
+The quota is configuration-driven and can be tuned independently of the code.
+
+The DynamoDB key format is:
+
+`research:<cognito-sub>:<window-start>`
+
+The fixed-window counter uses an atomic condition so concurrent API instances
+cannot independently exceed the same per-user quota.
+
+### API behavior
+
+When the quota is exceeded:
+
+- HTTP status: `429`
+- error code: `RATE_LIMIT_EXCEEDED`
+- message:
+  `Too many research requests. Please try again later.`
+- `X-Request-ID` is returned
+- `Cache-Control: no-store` is returned
+- retrieval is not called
+- synthesis is not called
+
+Unexpected rate-limiter backend failures are converted to the existing stable
+API boundary:
+
+- HTTP status: `500`
+- error code: `INTERNAL_ERROR`
+- internal exception details are not returned to the client
+- retrieval is not called
+
+### Configuration hardening
+
+Rate-limit configuration fails closed.
+
+The API raises a stable configuration error when:
+
+- `RESEARCH_RATE_LIMIT_TABLE_NAME` is missing
+- maximum requests is non-numeric
+- window seconds is non-numeric
+- maximum requests is zero or negative
+- window seconds is zero or negative
+
+### DynamoDB infrastructure
+
+Added `ResearchRateLimitTable` to:
+
+`infrastructure/cloudformation/templates/state.yaml`
+
+Table characteristics:
+
+- table name:
+  `${ProjectName}-research-rate-limit-${Environment}`
+- partition key:
+  `rate_key`
+- billing:
+  `PAY_PER_REQUEST`
+- TTL attribute:
+  `expires_at`
+- server-side encryption enabled
+- CloudFormation outputs expose table name and ARN
+
+TTL is cleanup only.
+
+Correctness does not depend on immediate DynamoDB TTL deletion because each
+fixed window uses a distinct partition key.
+
+### State-stack deployment lifecycle
+
+The repository previously contained `state.yaml` and `state-dev.json`, but CI
+did not deploy the state stack.
+
+CI now deploys:
+
+`arxiv-state-dev`
+
+from:
+
+`infrastructure/cloudformation/templates/state.yaml`
+
+before the processing stack during main-branch deployment.
+
+This closes the previous infrastructure lifecycle gap for state resources.
+
+### CloudFormation execution-role prerequisite
+
+The live inline policy for:
+
+`arxiv-cloudformation-deploy-dev`
+
+was updated to include:
+
+`dynamodb:UpdateTimeToLive`
+
+under the existing `ManageArxivDynamoDB` statement.
+
+This is required for deployment of the TTL-enabled DynamoDB table.
+
+The local `cloudformation-deploy-policy.json` file is ignored by Git, so the
+live IAM role change was applied directly and verified against AWS.
+
+### API deployment boundary
+
+The repository does not yet contain production API ECS infrastructure.
+
+Current CI only builds `Dockerfile.api`; it does not deploy an API ECS task or
+service.
+
+Therefore the following wiring is intentionally deferred to the future API
+deployment stack:
+
+- API ECS/Fargate task definition
+- API task role permission for DynamoDB `UpdateItem`
+- `RESEARCH_RATE_LIMIT_TABLE_NAME`
+- rate-limit quota environment variables
+- ALB/service configuration
+
+Rate-limit IAM/environment configuration should be added to the dedicated API
+deployment infrastructure rather than mixed into ingestion infrastructure.
+
+### Tests
+
+Coverage includes:
+
+- request allowed below quota
+- atomic DynamoDB counter update
+- quota exceeded through conditional-check failure
+- unexpected DynamoDB errors propagate from the limiter abstraction
+- authenticated Cognito `sub` is used as the rate-limit identity
+- `429 RATE_LIMIT_EXCEEDED`
+- retrieval and synthesis are skipped when rate limited
+- successful requests continue through retrieval and synthesis
+- missing table configuration fails closed
+- non-positive numeric configuration is rejected
+- non-numeric configuration is rejected
+- unexpected rate-limiter failure returns stable `500 INTERNAL_ERROR`
+- retrieval is not executed after a limiter backend failure
+
+### Validation
+
+Final repository validation:
+
+- `119 passed`
+- Ruff passed
+- `cfn-lint infrastructure/cloudformation/templates/*.yaml` passed
+
+### Next step
+
+Begin production website authentication.
+
+Next milestone:
+
+1. create a dedicated Cognito website app client
+2. replace the temporary access-token input with real login/logout
+3. define frontend token/session handling
+4. preserve the existing backend Cognito access-token validation
+5. then build the production API/frontend deployment infrastructure

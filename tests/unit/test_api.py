@@ -18,19 +18,37 @@ client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
-def clear_cached_service():
+def clear_cached_service(monkeypatch):
     get_bedrock_service.cache_clear()
 
-    with patch(
-        "arxiv_pipeline.api.main.verify_cognito_access_token",
-        return_value={
-            "sub": "test-user",
-            "token_use": "access",
-        },
+    from arxiv_pipeline.api.main import get_rate_limiter
+
+    get_rate_limiter.cache_clear()
+
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_TABLE_NAME",
+        "research-rate-limit-test",
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.verify_cognito_access_token",
+            return_value={
+                "sub": "test-user",
+                "token_use": "access",
+            },
+        ),
+        patch(
+            "arxiv_pipeline.api.main.boto3.resource",
+        ) as dynamodb_resource,
     ):
+        table = MagicMock()
+        dynamodb_resource.return_value.Table.return_value = table
+
         yield
 
     get_bedrock_service.cache_clear()
+    get_rate_limiter.cache_clear()
 
 
 def test_ask_returns_answer_and_citations():
@@ -834,3 +852,332 @@ def test_research_synthesis_receives_original_user_question():
 
     _, kwargs = synthesis_service.synthesize.call_args
     assert kwargs["question"] == original_question
+
+
+def test_research_returns_429_when_user_rate_limit_is_exceeded():
+    rate_limiter = MagicMock()
+    rate_limiter.allow.return_value = False
+
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.verify_cognito_access_token",
+            return_value={
+                "sub": "rate-limited-user",
+                "token_use": "access",
+            },
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+        )
+
+    assert response.status_code == 429
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "RATE_LIMIT_EXCEEDED",
+        "message": "Too many research requests. Please try again later.",
+    }
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="rate-limited-user",
+    )
+
+    retrieval_service.search.assert_not_called()
+    synthesis_service.synthesize.assert_not_called()
+
+
+def test_research_returns_500_when_rate_limiter_fails():
+    rate_limiter = MagicMock()
+    retrieval_service = MagicMock()
+
+    rate_limiter.allow.side_effect = RuntimeError(
+        "sensitive rate limiter failure"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 500
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "INTERNAL_ERROR",
+        "message": "An unexpected internal error occurred.",
+    }
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="test-user",
+    )
+    retrieval_service.search.assert_not_called()
+
+
+def test_research_allows_authenticated_user_within_rate_limit():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    rate_limiter = MagicMock()
+    rate_limiter.allow.return_value = True
+
+    paper = RetrievedPaper(
+        paper_id="2606.12345",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant transformer passage.",
+        arxiv_url="https://arxiv.org/abs/2606.12345",
+        source_uri="s3://bucket/2606.12345.md",
+        score=0.91,
+    )
+
+    retrieval_service = MagicMock()
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service = MagicMock()
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer="Transformer attention uses relevant evidence [2606.12345].",
+        cited_papers=[paper],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.verify_cognito_access_token",
+            return_value={
+                "sub": "allowed-user",
+                "token_use": "access",
+            },
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/research",
+            json={
+                "question": "How does transformer attention work?",
+                "max_papers": 5,
+            },
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+        )
+
+    assert response.status_code == 200
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="allowed-user",
+    )
+
+    retrieval_service.search.assert_called_once_with(
+        query="How does transformer attention work?",
+        max_papers=5,
+    )
+
+    synthesis_service.synthesize.assert_called_once_with(
+        question="How does transformer attention work?",
+        papers=[paper],
+    )
+
+
+def test_get_rate_limiter_builds_dynamodb_limiter_from_environment(monkeypatch):
+    from arxiv_pipeline.api.main import get_rate_limiter
+    from arxiv_pipeline.api.rate_limit import DynamoDBResearchRateLimiter
+
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_TABLE_NAME",
+        "research-rate-limit-test",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_MAX_REQUESTS",
+        "10",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_WINDOW_SECONDS",
+        "60",
+    )
+
+    get_rate_limiter.cache_clear()
+
+    with patch("arxiv_pipeline.api.main.boto3.resource") as resource:
+        table = MagicMock()
+        resource.return_value.Table.return_value = table
+
+        limiter = get_rate_limiter()
+
+    assert isinstance(limiter, DynamoDBResearchRateLimiter)
+
+    resource.assert_called_once_with(
+        "dynamodb",
+        region_name="us-east-1",
+    )
+    resource.return_value.Table.assert_called_once_with(
+        "research-rate-limit-test"
+    )
+
+    get_rate_limiter.cache_clear()
+
+
+def test_get_rate_limiter_requires_table_name(monkeypatch):
+    from arxiv_pipeline.api.main import get_rate_limiter
+
+    monkeypatch.delenv(
+        "RESEARCH_RATE_LIMIT_TABLE_NAME",
+        raising=False,
+    )
+
+    get_rate_limiter.cache_clear()
+
+    with pytest.raises(
+        RuntimeError,
+        match="RESEARCH_RATE_LIMIT_TABLE_NAME is not configured",
+    ):
+        get_rate_limiter()
+
+    get_rate_limiter.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("RESEARCH_RATE_LIMIT_MAX_REQUESTS", "0"),
+        ("RESEARCH_RATE_LIMIT_MAX_REQUESTS", "-1"),
+        ("RESEARCH_RATE_LIMIT_WINDOW_SECONDS", "0"),
+        ("RESEARCH_RATE_LIMIT_WINDOW_SECONDS", "-60"),
+    ],
+)
+def test_get_rate_limiter_rejects_non_positive_numeric_config(
+    monkeypatch,
+    name,
+    value,
+):
+    from arxiv_pipeline.api.main import get_rate_limiter
+
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_TABLE_NAME",
+        "research-rate-limit-test",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_MAX_REQUESTS",
+        "10",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_WINDOW_SECONDS",
+        "60",
+    )
+    monkeypatch.setenv(name, value)
+
+    get_rate_limiter.cache_clear()
+
+    with pytest.raises(
+        RuntimeError,
+        match="Research rate-limit configuration must be positive",
+    ):
+        get_rate_limiter()
+
+    get_rate_limiter.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("RESEARCH_RATE_LIMIT_MAX_REQUESTS", "abc"),
+        ("RESEARCH_RATE_LIMIT_WINDOW_SECONDS", "xyz"),
+    ],
+)
+def test_get_rate_limiter_rejects_non_numeric_config(
+    monkeypatch,
+    name,
+    value,
+):
+    from arxiv_pipeline.api.main import get_rate_limiter
+
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_TABLE_NAME",
+        "research-rate-limit-test",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_MAX_REQUESTS",
+        "10",
+    )
+    monkeypatch.setenv(
+        "RESEARCH_RATE_LIMIT_WINDOW_SECONDS",
+        "60",
+    )
+    monkeypatch.setenv(name, value)
+
+    get_rate_limiter.cache_clear()
+
+    with pytest.raises(
+        RuntimeError,
+        match="Research rate-limit configuration must be integers",
+    ):
+        get_rate_limiter()
+
+    get_rate_limiter.cache_clear()
+
+
+
+    with pytest.raises(
+        RuntimeError,
+        match="Research rate-limit configuration must be integers",
+    ):
+        get_rate_limiter()
+
+    get_rate_limiter.cache_clear()

@@ -1,4 +1,5 @@
 import os
+import time
 from functools import lru_cache
 from uuid import uuid4
 
@@ -23,6 +24,10 @@ from arxiv_pipeline.api.models import (
     ResearchRequest,
     ResearchResponse,
     WebsiteCitation,
+)
+from arxiv_pipeline.api.rate_limit import (
+    DynamoDBResearchRateLimiter,
+    ResearchRateLimiter,
 )
 from arxiv_pipeline.retrieval.service import (
     MalformedRetrievalResultError,
@@ -58,6 +63,45 @@ def get_bedrock_service() -> BedrockKnowledgeBaseService:
 def get_retrieval_service() -> PaperRetrievalService:
     return PaperRetrievalService(
         backend=get_bedrock_service(),
+    )
+
+
+@lru_cache
+def get_rate_limiter() -> ResearchRateLimiter:
+    region = os.getenv("AWS_REGION", "us-east-1")
+    table_name = os.getenv("RESEARCH_RATE_LIMIT_TABLE_NAME")
+    try:
+        max_requests = int(
+            os.getenv("RESEARCH_RATE_LIMIT_MAX_REQUESTS", "10")
+        )
+        window_seconds = int(
+            os.getenv("RESEARCH_RATE_LIMIT_WINDOW_SECONDS", "60")
+        )
+    except ValueError as exc:
+        raise RuntimeError(
+            "Research rate-limit configuration must be integers."
+        ) from exc
+
+    if not table_name:
+        raise RuntimeError(
+            "RESEARCH_RATE_LIMIT_TABLE_NAME is not configured."
+        )
+
+    if max_requests <= 0 or window_seconds <= 0:
+        raise RuntimeError(
+            "Research rate-limit configuration must be positive."
+        )
+
+    dynamodb = boto3.resource(
+        "dynamodb",
+        region_name=region,
+    )
+
+    return DynamoDBResearchRateLimiter(
+        table=dynamodb.Table(table_name),
+        max_requests=max_requests,
+        window_seconds=window_seconds,
+        clock=time.time,
     )
 
 
@@ -172,7 +216,7 @@ def research(
         )
 
     try:
-        verify_cognito_access_token(token)
+        claims = verify_cognito_access_token(token)
     except AuthenticationError:
         error_response = ErrorResponse(
             request_id=request_id,
@@ -184,6 +228,46 @@ def research(
 
         return JSONResponse(
             status_code=401,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    user_id = claims.get("sub")
+    rate_limiter = get_rate_limiter()
+
+    try:
+        allowed = rate_limiter.allow(user_id=user_id)
+    except Exception:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="INTERNAL_ERROR",
+                message="An unexpected internal error occurred.",
+            ),
+        )
+        return JSONResponse(
+            status_code=500,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    if not allowed:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="RATE_LIMIT_EXCEEDED",
+                message="Too many research requests. Please try again later.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=429,
             content=error_response.model_dump(),
             headers={
                 "X-Request-ID": request_id,
