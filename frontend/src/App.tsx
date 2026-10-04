@@ -1,6 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import ReactMarkdown from 'react-markdown'
+import {
+  getAccessToken,
+  handleAuthCallback,
+  logout,
+  startLogin,
+} from './auth'
 import './App.css'
 
 type Citation = {
@@ -29,24 +35,95 @@ function App() {
     'What approaches improve transformer attention efficiency?',
   )
   const [maxPapers, setMaxPapers] = useState(5)
-  const [accessToken, setAccessToken] = useState('')
+  const [accessToken, setAccessToken] = useState(() => getAccessToken() ?? '')
   const [result, setResult] = useState<ResearchResponse | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [authLoading, setAuthLoading] = useState(false)
+
+  useEffect(() => {
+    if (window.location.pathname !== '/auth/callback') {
+      return
+    }
+
+    let cancelled = false
+
+    async function completeLogin() {
+      setAuthLoading(true)
+      setError('')
+
+      try {
+        const token = await handleAuthCallback()
+
+        if (cancelled) {
+          return
+        }
+
+        setAccessToken(token)
+
+        window.history.replaceState(
+          {},
+          document.title,
+          '/',
+        )
+      } catch (authError) {
+        if (cancelled) {
+          return
+        }
+
+        setError(
+          authError instanceof Error
+            ? authError.message
+            : 'Authentication failed.',
+        )
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false)
+        }
+      }
+    }
+
+    void completeLogin()
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  async function handleLogin() {
+    setAuthLoading(true)
+    setError('')
+
+    try {
+      await startLogin()
+    } catch (authError) {
+      setAuthLoading(false)
+      setError(
+        authError instanceof Error
+          ? authError.message
+          : 'Unable to start authentication.',
+      )
+    }
+  }
+
+  function handleLogout() {
+    setAccessToken('')
+    setResult(null)
+    logout()
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
     const trimmedQuestion = question.trim()
-    const trimmedToken = accessToken.trim()
 
     if (!trimmedQuestion) {
       setError('Enter a research question.')
       return
     }
 
-    if (!trimmedToken) {
-      setError('Enter a Cognito access token for local development.')
+    if (!accessToken) {
+      setError('Sign in before starting research.')
       return
     }
 
@@ -58,7 +135,7 @@ function App() {
       const response = await fetch('/api/v1/research', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${trimmedToken}`,
+          Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
@@ -100,9 +177,29 @@ function App() {
           </div>
         </div>
 
-        <div className="status-badge">
-          <span className="status-dot" />
-          Bedrock RAG
+        <div className="auth-controls">
+          <div className="status-badge">
+            <span className="status-dot" />
+            Bedrock RAG
+          </div>
+
+          {accessToken ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={authLoading}
+            >
+              Logout
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleLogin()}
+              disabled={authLoading}
+            >
+              {authLoading ? 'Signing in…' : 'Login'}
+            </button>
+          )}
         </div>
       </header>
 
@@ -152,30 +249,21 @@ function App() {
                 </select>
               </div>
 
-              <button type="submit" disabled={loading}>
+              <button
+                type="submit"
+                disabled={loading || authLoading || !accessToken}
+              >
                 {loading ? 'Researching…' : 'Research'}
               </button>
             </div>
 
-            <details className="dev-auth">
-              <summary>Local development authentication</summary>
-
-              <label htmlFor="access-token">Cognito access token</label>
-
-              <input
-                id="access-token"
-                type="password"
-                value={accessToken}
-                onChange={(event) => setAccessToken(event.target.value)}
-                autoComplete="off"
-                placeholder="Paste temporary access token"
-              />
-
-              <p>
-                Temporary local-development input only. This will be replaced
-                by Cognito login.
-              </p>
-            </details>
+            <div className="dev-auth">
+              {accessToken ? (
+                <p>Authenticated with Amazon Cognito.</p>
+              ) : (
+                <p>Sign in with Amazon Cognito to use the research assistant.</p>
+              )}
+            </div>
           </form>
         </section>
 

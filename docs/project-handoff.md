@@ -1,6 +1,6 @@
 # arXiv → Bedrock → MCP Project Handoff
 
-Last updated: 2026-08-30
+Last updated: 2026-10-04
 
 ## Project Goal
 
@@ -3174,3 +3174,229 @@ Next milestone:
 3. define frontend token/session handling
 4. preserve the existing backend Cognito access-token validation
 5. then build the production API/frontend deployment infrastructure
+
+---
+
+## Website Cognito browser authentication milestone - 2026-10-04
+
+### Status
+
+Browser-based Cognito authentication for the standalone website is now
+functionally working in local development.
+
+The previous temporary manual access-token input has been removed.
+
+Current browser authentication path:
+
+Browser
+→ Cognito Managed Login
+→ Authorization Code flow with PKCE
+→ `/auth/callback`
+→ Cognito token endpoint
+→ access token stored in browser `sessionStorage`
+→ React sends `Authorization: Bearer <access-token>`
+→ FastAPI Cognito access-token verification
+
+### Dedicated website Cognito resources
+
+A separate Cognito user pool is used for the standalone website rather than
+sharing the existing MCP/ChatGPT authentication client.
+
+Website user pool:
+
+`us-east-1_Eu8jubWKO`
+
+User pool name:
+
+`arxiv-website-dev-users`
+
+Website Cognito domain:
+
+`arxiv-website-dev-559050237716.auth.us-east-1.amazoncognito.com`
+
+Website SPA client:
+
+`1vdrv1t7i7edngng9j903vj5r6`
+
+Client name:
+
+`arxiv-website-dev`
+
+Current local callback:
+
+`http://localhost:5173/auth/callback`
+
+Current local logout URI:
+
+`http://localhost:5173/`
+
+The SPA client has no client secret and uses Authorization Code + PKCE.
+
+The dedicated website pool is configured around email-based signup and email
+verification.
+
+### Earlier shared-pool attempt
+
+An earlier website client was created in the existing MCP Cognito user pool.
+
+That approach exposed signup/confirmation configuration problems and risked
+coupling website authentication changes to the existing AgentCore/ChatGPT
+authentication path.
+
+The website was therefore isolated into its own Cognito user pool and client.
+
+Do not reuse the old shared-pool website client for the standalone website.
+
+### Frontend implementation
+
+Added:
+
+`frontend/src/auth.ts`
+
+It implements:
+
+- browser Web Crypto PKCE verifier generation
+- SHA-256 PKCE challenge generation
+- OAuth state generation and validation
+- Cognito authorization redirect
+- authorization-code exchange
+- access-token storage in `sessionStorage`
+- Cognito logout
+- cleanup of PKCE verifier/state after successful exchange
+
+`frontend/src/App.tsx` now:
+
+- initializes authentication from `sessionStorage`
+- completes the `/auth/callback` flow
+- sends the Cognito access token as the Bearer token to `/api/v1/research`
+- disables research while unauthenticated
+- exposes login/logout controls
+- removes the old manual token-entry development flow
+
+`frontend/.env.local` is ignored by Git.
+
+`frontend/.env.example` now points to the dedicated website Cognito domain and
+SPA client rather than the older shared MCP Cognito configuration.
+
+### Duplicate callback redemption fix
+
+During local authentication testing, Cognito token exchange returned:
+
+`400 {"error":"invalid_grant"}`
+
+The callback exchange was made single-flight in `frontend/src/auth.ts` so the
+same browser callback cannot trigger competing authorization-code exchanges
+during the React development lifecycle.
+
+After this change, browser signup/login successfully completed and the
+application reached the authenticated state.
+
+### Local browser result
+
+Confirmed in the browser:
+
+- Cognito signup/login completes
+- verification/callback completes
+- the React application recognizes the authenticated session
+- Logout is available
+- research requests are sent to the FastAPI backend with the Bearer token
+
+The former browser authentication failure is no longer the current blocker.
+
+### Current Bedrock generation blocker
+
+The authenticated browser research request currently cannot complete because
+Bedrock foundation-model generation is not authorized for the AWS account.
+
+Verified independently of the application:
+
+AWS STS:
+
+- current `arxiv-pipeline` profile authenticates successfully
+
+DynamoDB:
+
+- `arxiv-research-rate-limit-dev` is `ACTIVE`
+
+Bedrock Knowledge Base:
+
+- direct retrieval from Knowledge Base `L5V7IRHDAG` succeeds
+- managed KB retrieval uses `managedSearchConfiguration`
+
+IAM:
+
+- IAM policy simulation reports `bedrock:InvokeModel` allowed
+- IAM policy simulation reports `bedrock:InvokeModelWithResponseStream` allowed
+
+Foundation-model availability:
+
+`amazon.nova-lite-v1:0`
+→ `authorizationStatus: NOT_AUTHORIZED`
+
+`amazon.nova-2-lite-v1:0`
+→ `authorizationStatus: NOT_AUTHORIZED`
+
+For both models:
+
+- agreement availability is AVAILABLE
+- entitlement availability is AVAILABLE
+- region availability is AVAILABLE
+
+Direct `bedrock-runtime converse` calls return:
+
+`ValidationException: Operation not allowed`
+
+Therefore the current evidence points to an account/model-level Bedrock
+generation authorization restriction rather than a React, FastAPI, Knowledge
+Base, DynamoDB, or identity-policy bug.
+
+The exact account-level cause has not been proven.
+
+Do not weaken application authentication or citation validation to work around
+this external model-authorization issue.
+
+### Infrastructure state
+
+The dedicated website Cognito pool/domain/client were created manually and are
+not yet codified in repository CloudFormation.
+
+The repository still does not contain the final production website API service
+stack.
+
+Current CI builds `Dockerfile.api` but does not yet deploy:
+
+- API ECS/Fargate service
+- Application Load Balancer
+- API task role
+- production website environment variables
+- frontend S3/CloudFront distribution
+
+The existing rate-limit state table remains deployed.
+
+The CloudFormation deployment role was previously updated live with the
+DynamoDB permissions needed by the state stack, including TTL and continuous
+backup/PITR lifecycle operations.
+
+### Scope preserved
+
+No full arXiv backfill was started.
+
+`tmp/` remains local/untracked and must not be staged.
+
+The existing ChatGPT/AgentCore MCP product path remains unchanged.
+
+### Next milestone
+
+Build the private-beta deployment path:
+
+1. validate and commit the website authentication checkpoint
+2. create dedicated API deployment infrastructure
+3. deploy FastAPI on ECS/Fargate
+4. configure API IAM and environment variables
+5. expose the API through an HTTPS load-balanced endpoint
+6. deploy the React frontend through S3/CloudFront
+7. add production Cognito callback/logout URLs
+8. configure production frontend-to-API routing/CORS
+9. run deployed signup/login/logout smoke tests
+10. rerun full research E2E after Bedrock generation authorization is restored
+11. provide the resulting private-beta URL to testers
