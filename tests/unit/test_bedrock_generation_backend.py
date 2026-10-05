@@ -278,3 +278,79 @@ def test_build_prompt_prevents_false_primary_source_attribution():
         "paper as discussing, reviewing, evaluating, or reporting that prior work"
         in prompt
     )
+
+
+def test_generate_includes_conversation_history_in_prompt():
+    from unittest.mock import MagicMock
+
+    from arxiv_pipeline.retrieval.models import RetrievedPaper
+    from arxiv_pipeline.synthesis.bedrock_backend import BedrockGenerationBackend
+
+    client = MagicMock()
+    client.converse.return_value = {
+        "output": {
+            "message": {
+                "content": [
+                    {
+                        "text": (
+                            "KV-cache compression helps long-context inference "
+                            "[2606.03928]."
+                        )
+                    }
+                ]
+            }
+        }
+    }
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id="test-model",
+    )
+
+    paper = RetrievedPaper(
+        paper_id="2606.03928",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="KV-cache compression reduces memory usage.",
+        arxiv_url="https://arxiv.org/abs/2606.03928",
+        source_uri="s3://bucket/2606.03928.md",
+        score=0.91,
+    )
+
+    backend.generate(
+        question="Which of these is useful for long-context inference?",
+        papers=[paper],
+        conversation_history=[
+            {
+                "role": "user",
+                "content": (
+                    "What approaches improve transformer attention efficiency?"
+                ),
+            },
+            {
+                "role": "assistant",
+                "content": (
+                    "Several approaches include KV-cache compression."
+                ),
+            },
+        ],
+    )
+
+    prompt = client.converse.call_args.kwargs[
+        "messages"
+    ][0]["content"][0]["text"]
+
+    assert "Conversation context:" in prompt
+    assert (
+        "USER: What approaches improve transformer attention efficiency?"
+        in prompt
+    )
+    assert (
+        "ASSISTANT: Several approaches include KV-cache compression."
+        in prompt
+    )
+    assert (
+        "Question:\nWhich of these is useful for long-context inference?"
+        in prompt
+    )

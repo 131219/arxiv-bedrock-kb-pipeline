@@ -15,11 +15,25 @@ type Citation = {
   passage: string
 }
 
-type ResearchResponse = {
-  request_id: string
-  question: string
-  answer: string
+type ConversationMessage = {
+  role: 'user' | 'assistant'
+  content: string
   citations: Citation[]
+}
+
+type ConversationCreateResponse = {
+  conversation_id: string
+}
+
+type ConversationMessageResponse = {
+  request_id: string
+  conversation_id: string
+  message: ConversationMessage
+}
+
+type ConversationResponse = {
+  conversation_id: string
+  messages: ConversationMessage[]
 }
 
 type ErrorResponse = {
@@ -36,7 +50,14 @@ function App() {
   )
   const [maxPapers, setMaxPapers] = useState(5)
   const [accessToken, setAccessToken] = useState(() => getAccessToken() ?? '')
-  const [result, setResult] = useState<ResearchResponse | null>(null)
+  const [conversationToRestore] = useState(
+    () => sessionStorage.getItem('research_conversation_id') ?? '',
+  )
+
+  const [conversationId, setConversationId] = useState(
+    conversationToRestore,
+  )
+  const [messages, setMessages] = useState<ConversationMessage[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [authLoading, setAuthLoading] = useState(false)
@@ -90,6 +111,53 @@ function App() {
     }
   }, [])
 
+  useEffect(() => {
+    if (
+      !accessToken ||
+      !conversationToRestore ||
+      window.location.pathname === '/auth/callback'
+    ) {
+      return
+    }
+
+    let cancelled = false
+
+    async function restoreConversation() {
+      try {
+        const response = await fetch(
+          `/api/v1/conversations/${conversationToRestore}`,
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          },
+        )
+
+        if (!response.ok) {
+          if (!cancelled && response.status === 404) {
+            sessionStorage.removeItem('research_conversation_id')
+            setConversationId('')
+          }
+          return
+        }
+
+        const body = (await response.json()) as ConversationResponse
+
+        if (!cancelled) {
+          setMessages(body.messages)
+        }
+      } catch {
+        // Keep the app usable even if restoring prior history fails.
+      }
+    }
+
+    void restoreConversation()
+
+    return () => {
+      cancelled = true
+    }
+  }, [accessToken, conversationToRestore])
+
   async function handleLogin() {
     setAuthLoading(true)
     setError('')
@@ -108,7 +176,9 @@ function App() {
 
   function handleLogout() {
     setAccessToken('')
-    setResult(null)
+    setConversationId('')
+    setMessages([])
+    sessionStorage.removeItem('research_conversation_id')
     logout()
   }
 
@@ -129,32 +199,85 @@ function App() {
 
     setLoading(true)
     setError('')
-    setResult(null)
 
     try {
-      const response = await fetch('/api/v1/research', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          question: trimmedQuestion,
-          max_papers: maxPapers,
-        }),
-      })
+      let activeConversationId = conversationId
 
-      const body = (await response.json()) as ResearchResponse | ErrorResponse
+      if (!activeConversationId) {
+        const createResponse = await fetch('/api/v1/conversations', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        })
 
-      if (!response.ok) {
-        const apiError = body as ErrorResponse
-        throw new Error(
-          apiError.error?.message ??
-            `Research request failed with status ${response.status}.`,
+        const createBody = (await createResponse.json()) as
+          | ConversationCreateResponse
+          | ErrorResponse
+
+        if (!createResponse.ok) {
+          const apiError = createBody as ErrorResponse
+          throw new Error(
+            apiError.error?.message ??
+              `Conversation request failed with status ${createResponse.status}.`,
+          )
+        }
+
+        activeConversationId = (
+          createBody as ConversationCreateResponse
+        ).conversation_id
+
+        setConversationId(activeConversationId)
+        sessionStorage.setItem(
+          'research_conversation_id',
+          activeConversationId,
         )
       }
 
-      setResult(body as ResearchResponse)
+      const userMessage: ConversationMessage = {
+        role: 'user',
+        content: trimmedQuestion,
+        citations: [],
+      }
+
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        userMessage,
+      ])
+
+      const messageResponse = await fetch(
+        `/api/v1/conversations/${activeConversationId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: trimmedQuestion,
+            max_papers: maxPapers,
+          }),
+        },
+      )
+
+      const messageBody = (await messageResponse.json()) as
+        | ConversationMessageResponse
+        | ErrorResponse
+
+      if (!messageResponse.ok) {
+        const apiError = messageBody as ErrorResponse
+        throw new Error(
+          apiError.error?.message ??
+            `Research request failed with status ${messageResponse.status}.`,
+        )
+      }
+
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        (messageBody as ConversationMessageResponse).message,
+      ])
+
+      setQuestion('')
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -284,55 +407,65 @@ function App() {
           </section>
         )}
 
-        {result && (
+        {messages.length > 0 && (
           <section className="results">
-            <div className="answer-panel">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">SYNTHESIZED ANSWER</p>
-                  <h2>Research answer</h2>
+            {messages.map((message, messageIndex) => (
+              <div
+                className={`answer-panel chat-message chat-message-${message.role}`}
+                key={`${message.role}-${messageIndex}`}
+              >
+                <div className="section-heading">
+                  <div>
+                    <p className="eyebrow">
+                      {message.role === 'user' ? 'YOU' : 'RESEARCH ASSISTANT'}
+                    </p>
+                    <h2>
+                      {message.role === 'user'
+                        ? 'Research question'
+                        : 'Research answer'}
+                    </h2>
+                  </div>
+
+                  {message.role === 'assistant' && (
+                    <span>
+                      {message.citations.length}{' '}
+                      {message.citations.length === 1 ? 'source' : 'sources'}
+                    </span>
+                  )}
                 </div>
 
-                <span>
-                  {result.citations.length}{' '}
-                  {result.citations.length === 1 ? 'source' : 'sources'}
-                </span>
-              </div>
-
-              <div className="answer-text">
-                <ReactMarkdown>{result.answer}</ReactMarkdown>
-              </div>
-            </div>
-
-            <div className="sources-section">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">EVIDENCE</p>
-                  <h2>Supporting papers</h2>
+                <div className="answer-text">
+                  <ReactMarkdown>{message.content}</ReactMarkdown>
                 </div>
-              </div>
 
-              <div className="citation-grid">
-                {result.citations.map((citation, index) => (
-                  <article className="citation-card" key={citation.paper_id}>
-                    <div className="citation-header">
-                      <span>Source {index + 1}</span>
-                      <strong>[{citation.paper_id}]</strong>
+                {message.role === 'assistant' &&
+                  message.citations.length > 0 && (
+                    <div className="citation-grid chat-citations">
+                      {message.citations.map((citation, index) => (
+                        <article
+                          className="citation-card"
+                          key={`${citation.paper_id}-${index}`}
+                        >
+                          <div className="citation-header">
+                            <span>Source {index + 1}</span>
+                            <strong>[{citation.paper_id}]</strong>
+                          </div>
+
+                          <p>{citation.passage}</p>
+
+                          <a
+                            href={citation.arxiv_url}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View paper on arXiv ↗
+                          </a>
+                        </article>
+                      ))}
                     </div>
-
-                    <p>{citation.passage}</p>
-
-                    <a
-                      href={citation.arxiv_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      View paper on arXiv ↗
-                    </a>
-                  </article>
-                ))}
+                  )}
               </div>
-            </div>
+            ))}
           </section>
         )}
       </main>

@@ -215,3 +215,52 @@ def test_validate_answer_rejects_uncited_quantitative_claim():
             ),
             papers=papers,
         )
+
+
+def test_synthesize_passes_conversation_history_to_generation_backend():
+    from unittest.mock import MagicMock
+
+    from arxiv_pipeline.retrieval.models import RetrievedPaper
+    from arxiv_pipeline.synthesis.service import SynthesisService
+
+    backend = MagicMock()
+    backend.generate.return_value = (
+        "Long-context inference benefits from KV-cache compression "
+        "[2606.03928]."
+    )
+
+    paper = RetrievedPaper(
+        paper_id="2606.03928",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="KV-cache compression reduces memory usage.",
+        arxiv_url="https://arxiv.org/abs/2606.03928",
+        source_uri="s3://bucket/2606.03928.md",
+        score=0.91,
+    )
+
+    history = [
+        {
+            "role": "user",
+            "content": "What approaches improve transformer attention efficiency?",
+        },
+        {
+            "role": "assistant",
+            "content": "Several approaches include KV-cache compression.",
+        },
+    ]
+
+    service = SynthesisService(backend=backend)
+
+    service.synthesize(
+        question="Which of these is useful for long-context inference?",
+        papers=[paper],
+        conversation_history=history,
+    )
+
+    backend.generate.assert_called_once_with(
+        question="Which of these is useful for long-context inference?",
+        papers=[paper],
+        conversation_history=history,
+    )

@@ -3400,3 +3400,312 @@ Build the private-beta deployment path:
 9. run deployed signup/login/logout smoke tests
 10. rerun full research E2E after Bedrock generation authorization is restored
 11. provide the resulting private-beta URL to testers
+
+---
+
+## Bedrock authorization restored + persistent multi-turn research chat validated — 2026-10-04
+
+### Bedrock generation authorization restored
+
+The prior Bedrock generation blocker is no longer active.
+
+After the account billing issue was addressed, foundation-model availability
+for Nova changed from `NOT_AUTHORIZED` to `AUTHORIZED`.
+
+Validated model:
+
+`amazon.nova-2-lite-v1:0`
+
+Application inference model ID:
+
+`us.amazon.nova-2-lite-v1:0`
+
+A direct Bedrock Runtime `converse` call succeeded and returned the expected
+response.
+
+This proves that Bedrock generation is currently available for the application.
+
+The earlier handoff section documenting `NOT_AUTHORIZED` and
+`ValidationException: Operation not allowed` remains part of the chronological
+incident history but no longer describes the current runtime state.
+
+### Real single-turn website E2E validated
+
+After Bedrock authorization was restored, the authenticated local website flow
+successfully completed:
+
+Browser
+→ Amazon Cognito authentication
+→ FastAPI
+→ Bedrock Knowledge Base retrieval
+→ Nova 2 Lite synthesis
+→ citation validation
+→ React UI
+
+A real research query returned a synthesized answer with validated arXiv
+evidence cards.
+
+### Conversational API contract
+
+The website API now includes first-class conversation models:
+
+- `ConversationMessageRequest`
+- `ConversationMessage`
+- `ConversationCreateResponse`
+- `ConversationResponse`
+- `ConversationMessageResponse`
+
+Conversation message requests support:
+
+- `message`
+- `max_papers`
+
+The existing website citation model is reused for assistant-message citations.
+
+### Persistent conversation storage
+
+Added:
+
+`src/arxiv_pipeline/api/conversation_store.py`
+
+The implementation uses DynamoDB through `DynamoDBConversationStore`.
+
+Conversation metadata and messages are user-scoped using the authenticated
+Cognito `sub`.
+
+The storage layer supports:
+
+- creating a conversation
+- adding user and assistant messages
+- retrieving conversation messages
+- verifying that a conversation belongs to the authenticated user
+
+Conversation IDs and message IDs are generated independently.
+
+### Conversation DynamoDB infrastructure
+
+The state CloudFormation stack now defines:
+
+`arxiv-conversations-dev`
+
+Properties include:
+
+- DynamoDB PAY_PER_REQUEST billing
+- partition key: `pk`
+- sort key: `sk`
+- server-side encryption
+- point-in-time recovery
+
+The table was deployed successfully.
+
+Live validation:
+
+- table status: `ACTIVE`
+- point-in-time recovery: `ENABLED`
+
+Environment variable used by the API:
+
+`CONVERSATION_TABLE_NAME=arxiv-conversations-dev`
+
+### Contextual retrieval
+
+`PaperRetrievalService.search()` now optionally accepts conversation history.
+
+For conversational retrieval:
+
+- previous user messages are included as retrieval context
+- assistant-generated prose is intentionally excluded from retrieval-query
+  construction
+- the current user message remains part of the query
+- existing deterministic query-refinement behavior remains in place
+
+Excluding prior assistant prose reduces the chance that model-generated text
+pollutes later retrieval.
+
+### Contextual synthesis
+
+`SynthesisService.synthesize()` and `BedrockGenerationBackend` now optionally
+accept conversation history.
+
+When history is present, the generation prompt includes prior conversation
+context before the current question.
+
+Existing citation validation remains active.
+
+Backward compatibility for the original single-turn synthesis path is
+preserved.
+
+### Conversation REST API
+
+Added authenticated endpoints:
+
+`POST /api/v1/conversations`
+
+Creates a new user-scoped conversation.
+
+`GET /api/v1/conversations/{conversation_id}`
+
+Returns persisted messages for the authenticated user's conversation.
+
+`POST /api/v1/conversations/{conversation_id}/messages`
+
+Runs the full conversational research path:
+
+authenticated user
+→ verify conversation ownership
+→ load conversation history
+→ contextual retrieval
+→ persist user message
+→ contextual synthesis
+→ validate citations
+→ persist assistant message
+→ return assistant response
+
+A conversation belonging to another user is intentionally indistinguishable
+from a nonexistent conversation and returns `404`.
+
+### Frontend multi-turn chat
+
+The React frontend now uses the conversation API instead of treating every
+question as an isolated `/api/v1/research` request.
+
+Current behavior:
+
+- creates a conversation on the first question
+- stores the conversation ID in `sessionStorage`
+- appends the user's message immediately
+- sends later questions to the same conversation
+- renders assistant responses in sequence
+- renders citations for each assistant response
+- reuses the same conversation for follow-up questions
+- restores persisted conversation history after browser refresh
+- clears local conversation state on logout
+
+### Frontend validation
+
+Frontend automated validation after the conversation work:
+
+- Vitest: 4 tests passed
+- production TypeScript/Vite build: passed
+- oxlint: 0 warnings, 0 errors
+
+Covered behavior includes:
+
+- base application render
+- first conversation creation
+- follow-up reuse of the same conversation
+- conversation restoration after refresh
+
+### Backend validation
+
+Focused backend validation for the conversational milestones passed:
+
+- 88 relevant tests passed
+- Ruff passed
+- CloudFormation lint passed
+- `git diff --check` passed
+
+A new full-suite run should still be completed before the deployment
+checkpoint is committed and promoted.
+
+### Real local multi-turn E2E validated
+
+A real authenticated browser session successfully completed the new
+conversational flow.
+
+First question:
+
+`What approaches improve transformer attention efficiency?`
+
+The system returned a synthesized answer grounded in retrieved arXiv evidence.
+
+Follow-up question:
+
+`Which of these works best for long-context inference?`
+
+The second answer correctly remained within the earlier transformer-attention
+context and retrieved additional evidence specifically relevant to
+long-context inference.
+
+The follow-up response contained its own validated arXiv citations.
+
+The browser was then refreshed and the previously persisted conversation was
+restored successfully.
+
+Validated runtime path:
+
+Browser
+→ Cognito
+→ FastAPI
+→ DynamoDB conversation store
+→ contextual Knowledge Base retrieval
+→ Nova 2 Lite contextual synthesis
+→ citation validation
+→ DynamoDB assistant-message persistence
+→ React conversation rendering
+→ refresh restoration
+
+This completes the local persistent multi-turn research-chat milestone.
+
+### Eight-step delivery roadmap status
+
+Completed:
+
+1. conversational API contract
+2. DynamoDB conversation persistence
+3. contextual retrieval and synthesis
+4. conversation API endpoints
+5. multi-turn React frontend
+6. real local multi-turn E2E
+
+Remaining:
+
+7. deploy backend and frontend
+8. final deployed validation, documentation, and private-beta URL
+
+### Current deployment state
+
+The multi-turn application works locally but the final website deployment path
+has not yet been created.
+
+The repository still needs the production/private-beta website infrastructure,
+including:
+
+- API ECS/Fargate service
+- API task/execution IAM
+- Application Load Balancer
+- API production environment variables
+- frontend S3 hosting origin
+- CloudFront distribution
+- production Cognito callback/logout URLs
+- production frontend-to-API routing
+
+The old manually maintained ECS API task-definition file is not the deployment
+source of truth for this new application path.
+
+### Scope preserved
+
+No full arXiv backfill was started.
+
+`tmp/` remains local/untracked and must not be staged.
+
+The existing ingestion pipeline and MCP path remain unchanged.
+
+### Next milestone
+
+Step 7 of 8 — deploy the private-beta application.
+
+Before creating infrastructure:
+
+1. inspect the current default VPC and subnets
+2. inspect whether an API ECR repository already exists
+3. define the dedicated API deployment CloudFormation stack
+4. run the full backend/frontend validation suite
+5. commit and push the multi-turn checkpoint
+6. deploy the API image and ECS/Fargate service
+7. deploy the frontend through S3/CloudFront
+8. update Cognito production callback/logout URLs
+9. validate the deployed authenticated research flow
+
+Step 8 will perform final deployed E2E validation and produce the shareable
+private-beta URL.

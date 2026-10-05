@@ -1181,3 +1181,237 @@ def test_get_rate_limiter_rejects_non_numeric_config(
         get_rate_limiter()
 
     get_rate_limiter.cache_clear()
+
+
+def test_create_conversation_returns_user_scoped_conversation_id():
+    conversation_store = MagicMock()
+    conversation_store.create_conversation.return_value = "conv-123"
+
+    with patch(
+        "arxiv_pipeline.api.main.get_conversation_store",
+        return_value=conversation_store,
+    ):
+        response = client.post(
+            "/api/v1/conversations",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+        )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["conversation_id"] == "conv-123"
+
+    conversation_store.create_conversation.assert_called_once_with(
+        user_id="test-user",
+    )
+
+
+def test_send_conversation_message_uses_history_retrieval_synthesis_and_persistence():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    conversation_store = MagicMock()
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    conversation_store.get_messages.return_value = [
+        {
+            "role": "user",
+            "content": "What approaches improve transformer attention efficiency?",
+            "citations": [],
+        },
+        {
+            "role": "assistant",
+            "content": "Several approaches include KV-cache compression.",
+            "citations": [],
+        },
+    ]
+
+    paper = RetrievedPaper(
+        paper_id="2606.03928",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="KV-cache compression reduces memory usage.",
+        arxiv_url="https://arxiv.org/abs/2606.03928",
+        source_uri="s3://bucket/2606.03928.md",
+        score=0.91,
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer=(
+            "KV-cache compression is useful for long-context inference "
+            "[2606.03928]."
+        ),
+        cited_papers=[paper],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": (
+                    "Which of these is useful for long-context inference?"
+                ),
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["conversation_id"] == "conv-123"
+    assert body["message"]["role"] == "assistant"
+    assert (
+        body["message"]["content"]
+        == "KV-cache compression is useful for long-context inference "
+        "[2606.03928]."
+    )
+    assert body["message"]["citations"][0]["paper_id"] == "2606.03928"
+
+    conversation_store.get_messages.assert_called_once_with(
+        user_id="test-user",
+        conversation_id="conv-123",
+        limit=20,
+    )
+
+    retrieval_service.search.assert_called_once_with(
+        query="Which of these is useful for long-context inference?",
+        max_papers=5,
+        conversation_history=conversation_store.get_messages.return_value,
+    )
+
+    synthesis_service.synthesize.assert_called_once_with(
+        question="Which of these is useful for long-context inference?",
+        papers=[paper],
+        conversation_history=conversation_store.get_messages.return_value,
+    )
+
+
+def test_get_conversation_returns_authenticated_users_history():
+    conversation_store = MagicMock()
+
+    conversation_store.get_messages.return_value = [
+        {
+            "role": "user",
+            "content": "What approaches improve transformer attention efficiency?",
+            "citations": [],
+        },
+        {
+            "role": "assistant",
+            "content": "KV-cache compression can reduce memory usage.",
+            "citations": [
+                {
+                    "paper_id": "2606.03928",
+                    "arxiv_url": "https://arxiv.org/abs/2606.03928",
+                    "passage": "Relevant passage.",
+                }
+            ],
+        },
+    ]
+
+    with patch(
+        "arxiv_pipeline.api.main.get_conversation_store",
+        return_value=conversation_store,
+    ):
+        response = client.get(
+            "/api/v1/conversations/conv-123",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+        )
+
+    assert response.status_code == 200
+
+    body = response.json()
+
+    assert body["conversation_id"] == "conv-123"
+    assert len(body["messages"]) == 2
+
+    assert body["messages"][0]["role"] == "user"
+    assert body["messages"][1]["role"] == "assistant"
+    assert (
+        body["messages"][1]["citations"][0]["paper_id"]
+        == "2606.03928"
+    )
+
+    conversation_store.get_messages.assert_called_once_with(
+        user_id="test-user",
+        conversation_id="conv-123",
+        limit=100,
+    )
+
+
+def test_get_conversation_returns_404_when_conversation_is_not_owned():
+    conversation_store = MagicMock()
+    conversation_store.conversation_exists.return_value = False
+
+    with patch(
+        "arxiv_pipeline.api.main.get_conversation_store",
+        return_value=conversation_store,
+    ):
+        response = client.get(
+            "/api/v1/conversations/conv-other-user",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+        )
+
+    assert response.status_code == 404
+
+    conversation_store.conversation_exists.assert_called_once_with(
+        user_id="test-user",
+        conversation_id="conv-other-user",
+    )
+
+    conversation_store.get_messages.assert_not_called()
+
+
+def test_send_message_returns_404_when_conversation_is_not_owned():
+    conversation_store = MagicMock()
+    conversation_store.conversation_exists.return_value = False
+
+    with patch(
+        "arxiv_pipeline.api.main.get_conversation_store",
+        return_value=conversation_store,
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-other-user/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Compare the approaches.",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 404
+
+    conversation_store.conversation_exists.assert_called_once_with(
+        user_id="test-user",
+        conversation_id="conv-other-user",
+    )
+
+    conversation_store.get_messages.assert_not_called()

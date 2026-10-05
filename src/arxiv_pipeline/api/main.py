@@ -16,9 +16,17 @@ from arxiv_pipeline.api.auth import (
 from arxiv_pipeline.api.bedrock_service import (
     BedrockKnowledgeBaseService,
 )
+from arxiv_pipeline.api.conversation_store import (
+    DynamoDBConversationStore,
+)
 from arxiv_pipeline.api.models import (
     AskRequest,
     AskResponse,
+    ConversationCreateResponse,
+    ConversationMessage,
+    ConversationMessageRequest,
+    ConversationMessageResponse,
+    ConversationResponse,
     ErrorDetail,
     ErrorResponse,
     ResearchRequest,
@@ -106,6 +114,28 @@ def get_rate_limiter() -> ResearchRateLimiter:
 
 
 @lru_cache
+def get_conversation_store() -> DynamoDBConversationStore:
+    region = os.getenv("AWS_REGION", "us-east-1")
+    table_name = os.getenv("CONVERSATION_TABLE_NAME")
+
+    if not table_name:
+        raise RuntimeError(
+            "CONVERSATION_TABLE_NAME is not configured."
+        )
+
+    dynamodb = boto3.resource(
+        "dynamodb",
+        region_name=region,
+    )
+
+    return DynamoDBConversationStore(
+        table=dynamodb.Table(table_name),
+        id_factory=lambda: str(uuid4()),
+        clock=lambda: int(time.time()),
+    )
+
+
+@lru_cache
 def get_synthesis_service() -> SynthesisService:
     region = os.getenv("AWS_REGION", "us-east-1")
     model_id = os.getenv(
@@ -179,6 +209,213 @@ def ask(request: AskRequest) -> AskResponse:
             detail=f"Unexpected API error: {error}",
         ) from error
 
+
+
+@app.post(
+    "/api/v1/conversations",
+    response_model=ConversationCreateResponse,
+)
+def create_conversation(
+    authorization: str | None = Header(default=None),
+) -> ConversationCreateResponse:
+    token = None
+
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        )
+
+    try:
+        claims = verify_cognito_access_token(token)
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        ) from exc
+
+    user_id = claims.get("sub")
+
+    conversation_id = get_conversation_store().create_conversation(
+        user_id=user_id,
+    )
+
+    return ConversationCreateResponse(
+        conversation_id=conversation_id,
+    )
+
+
+@app.get(
+    "/api/v1/conversations/{conversation_id}",
+    response_model=ConversationResponse,
+)
+def get_conversation(
+    conversation_id: str,
+    authorization: str | None = Header(default=None),
+) -> ConversationResponse:
+    token = None
+
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        )
+
+    try:
+        claims = verify_cognito_access_token(token)
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        ) from exc
+
+    user_id = claims.get("sub")
+    conversation_store = get_conversation_store()
+
+    if not conversation_store.conversation_exists(
+        user_id=user_id,
+        conversation_id=conversation_id,
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="Conversation not found.",
+        )
+
+    messages = conversation_store.get_messages(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        limit=100,
+    )
+
+    return ConversationResponse(
+        conversation_id=conversation_id,
+        messages=[
+            ConversationMessage(
+                role=message["role"],
+                content=message["content"],
+                citations=message.get("citations", []),
+            )
+            for message in messages
+        ],
+    )
+
+
+@app.post(
+    "/api/v1/conversations/{conversation_id}/messages",
+    response_model=ConversationMessageResponse,
+)
+def send_conversation_message(
+    conversation_id: str,
+    request: ConversationMessageRequest,
+    authorization: str | None = Header(default=None),
+) -> ConversationMessageResponse:
+    request_id = str(uuid4())
+
+    token = None
+
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization.removeprefix("Bearer ").strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        )
+
+    try:
+        claims = verify_cognito_access_token(token)
+    except AuthenticationError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication is required.",
+        ) from exc
+
+    user_id = claims.get("sub")
+    conversation_store = get_conversation_store()
+
+    if not conversation_store.conversation_exists(
+        user_id=user_id,
+        conversation_id=conversation_id,
+    ):
+        raise HTTPException(
+            status_code=404,
+            detail="Conversation not found.",
+        )
+
+    history = conversation_store.get_messages(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        limit=20,
+    )
+
+    retrieval_service = get_retrieval_service()
+
+    papers = retrieval_service.search(
+        query=request.message,
+        max_papers=request.max_papers,
+        conversation_history=history,
+    )
+
+    conversation_store.add_message(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        role="user",
+        content=request.message,
+        citations=[],
+    )
+
+    if not papers:
+        answer = (
+            "I could not find enough relevant research evidence "
+            "to answer this question."
+        )
+        citations = []
+    else:
+        synthesis_result = get_synthesis_service().synthesize(
+            question=request.message,
+            papers=papers,
+            conversation_history=history,
+        )
+
+        citations = [
+            WebsiteCitation(
+                paper_id=paper.paper_id,
+                arxiv_url=paper.arxiv_url,
+                passage=paper.passage,
+            )
+            for paper in synthesis_result.cited_papers
+        ]
+
+        answer = synthesis_result.answer
+
+    citation_items = [
+        citation.model_dump()
+        for citation in citations
+    ]
+
+    conversation_store.add_message(
+        user_id=user_id,
+        conversation_id=conversation_id,
+        role="assistant",
+        content=answer,
+        citations=citation_items,
+    )
+
+    return ConversationMessageResponse(
+        request_id=request_id,
+        conversation_id=conversation_id,
+        message=ConversationMessage(
+            role="assistant",
+            content=answer,
+            citations=citations,
+        ),
+    )
 
 
 @app.post("/api/v1/research", response_model=ResearchResponse)

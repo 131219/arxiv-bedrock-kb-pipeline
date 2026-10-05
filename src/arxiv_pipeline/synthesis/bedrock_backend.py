@@ -19,6 +19,7 @@ class BedrockGenerationBackend:
         self,
         question: str,
         papers: list[RetrievedPaper],
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> str:
         source_sections: list[str] = []
 
@@ -29,6 +30,20 @@ class BedrockGenerationBackend:
             )
 
         sources = "\n\n".join(source_sections)
+
+        conversation_context = ""
+
+        if conversation_history:
+            history_lines = [
+                f"{message['role'].upper()}: {message['content']}"
+                for message in conversation_history
+            ]
+
+            conversation_context = (
+                "Conversation context:\n"
+                + "\n".join(history_lines)
+                + "\n\n"
+            )
 
         return (
             "Answer the user's research question using only the "
@@ -57,6 +72,7 @@ class BedrockGenerationBackend:
             "unless the evidence explicitly supports that attribution.\n"
             "19. If the evidence discusses or cites prior work, describe the retrieved "
             "paper as discussing, reviewing, evaluating, or reporting that prior work.\n\n"
+            f"{conversation_context}"
             f"Question:\n{question}\n\n"
             f"Evidence:\n{sources}"
         )
@@ -65,10 +81,12 @@ class BedrockGenerationBackend:
         self,
         question: str,
         papers: list[RetrievedPaper],
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> str:
         prompt = self._build_prompt(
             question=question,
             papers=papers,
+            conversation_history=conversation_history,
         )
 
         try:

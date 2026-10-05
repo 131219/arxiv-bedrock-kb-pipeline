@@ -284,3 +284,46 @@ def test_search_leaves_specific_kv_cache_query_unchanged():
         question=original_query,
         number_of_results=15,
     )
+
+
+def test_search_uses_previous_user_context_for_follow_up_query():
+    backend = MagicMock()
+    backend.retrieve.return_value = []
+
+    service = PaperRetrievalService(backend=backend)
+
+    service.search(
+        query="Which of these works best for long-context inference?",
+        max_papers=5,
+        conversation_history=[
+            {
+                "role": "user",
+                "content": (
+                    "What approaches improve transformer attention efficiency?"
+                ),
+            },
+            {
+                "role": "assistant",
+                "content": (
+                    "Several approaches include sparse attention "
+                    "and KV-cache compression."
+                ),
+            },
+        ],
+    )
+
+    backend.retrieve.assert_called_once()
+
+    _, kwargs = backend.retrieve.call_args
+    retrieval_query = kwargs["question"]
+
+    assert (
+        "What approaches improve transformer attention efficiency?"
+        in retrieval_query
+    )
+    assert (
+        "Which of these works best for long-context inference?"
+        in retrieval_query
+    )
+    assert "computational cost" in retrieval_query
+    assert "memory usage" in retrieval_query

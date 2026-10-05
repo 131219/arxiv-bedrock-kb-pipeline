@@ -35,10 +35,28 @@ class PaperRetrievalService:
         self,
         query: str,
         max_papers: int,
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> list[RetrievedPaper]:
         candidate_count = min(max_papers * 3, 20)
 
-        retrieval_query = refine_retrieval_query(query)
+        contextual_query = query
+
+        if conversation_history:
+            prior_user_messages = [
+                message["content"]
+                for message in conversation_history
+                if message.get("role") == "user"
+                and isinstance(message.get("content"), str)
+            ]
+
+            if prior_user_messages:
+                contextual_query = (
+                    "\n".join(prior_user_messages)
+                    + "\n"
+                    + query
+                )
+
+        retrieval_query = refine_retrieval_query(contextual_query)
 
         try:
             raw_results = self._backend.retrieve(

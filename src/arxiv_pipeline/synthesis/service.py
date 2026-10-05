@@ -22,6 +22,7 @@ class GenerationBackend(Protocol):
         self,
         question: str,
         papers: list[RetrievedPaper],
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> str: ...
 
 
@@ -109,14 +110,22 @@ class SynthesisService:
         self,
         question: str,
         papers: list[RetrievedPaper],
+        conversation_history: list[dict[str, str]] | None = None,
     ) -> SynthesisResult:
         if self._backend is None:
             raise RuntimeError("generation backend is not configured")
 
-        answer = self._backend.generate(
-            question=question,
-            papers=papers,
-        )
+        if conversation_history is None:
+            answer = self._backend.generate(
+                question=question,
+                papers=papers,
+            )
+        else:
+            answer = self._backend.generate(
+                question=question,
+                papers=papers,
+                conversation_history=conversation_history,
+            )
 
         return self.validate_answer(
             answer=answer,
