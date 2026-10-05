@@ -23,6 +23,7 @@ class GenerationBackend(Protocol):
         question: str,
         papers: list[RetrievedPaper],
         conversation_history: list[dict[str, str]] | None = None,
+        citation_retry: bool = False,
     ) -> str: ...
 
 
@@ -127,7 +128,24 @@ class SynthesisService:
                 conversation_history=conversation_history,
             )
 
-        return self.validate_answer(
-            answer=answer,
-            papers=papers,
-        )
+        try:
+            return self.validate_answer(
+                answer=answer,
+                papers=papers,
+            )
+        except CitationValidationError:
+            retry_kwargs = {
+                "question": question,
+                "papers": papers,
+                "citation_retry": True,
+            }
+
+            if conversation_history is not None:
+                retry_kwargs["conversation_history"] = conversation_history
+
+            retry_answer = self._backend.generate(**retry_kwargs)
+
+            return self.validate_answer(
+                answer=retry_answer,
+                papers=papers,
+            )

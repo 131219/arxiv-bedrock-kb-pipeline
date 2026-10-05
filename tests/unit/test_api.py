@@ -1296,16 +1296,24 @@ def test_send_conversation_message_uses_history_retrieval_synthesis_and_persiste
         limit=20,
     )
 
+    expected_user_history = [
+        {
+            "role": "user",
+            "content": "What approaches improve transformer attention efficiency?",
+            "citations": [],
+        },
+    ]
+
     retrieval_service.search.assert_called_once_with(
         query="Which of these is useful for long-context inference?",
         max_papers=5,
-        conversation_history=conversation_store.get_messages.return_value,
+        conversation_history=expected_user_history,
     )
 
     synthesis_service.synthesize.assert_called_once_with(
         question="Which of these is useful for long-context inference?",
         papers=[paper],
-        conversation_history=conversation_store.get_messages.return_value,
+        conversation_history=expected_user_history,
     )
 
 
@@ -1415,3 +1423,180 @@ def test_send_message_returns_404_when_conversation_is_not_owned():
     )
 
     conversation_store.get_messages.assert_not_called()
+
+
+def test_send_conversation_message_returns_503_when_generated_citations_remain_invalid():
+    from arxiv_pipeline.synthesis.service import CitationValidationError
+
+    conversation_store = MagicMock()
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    conversation_store.get_messages.return_value = []
+
+    paper = RetrievedPaper(
+        paper_id="2606.11111",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant research evidence.",
+        arxiv_url="https://arxiv.org/abs/2606.11111",
+        source_uri="s3://bucket/2606.11111.md",
+        score=0.91,
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.side_effect = CitationValidationError(
+        "quantitative claim contains no citation"
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Which approach works well for short context?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 503
+
+    body = response.json()
+
+    assert body["error"]["code"] == "RESEARCH_UNAVAILABLE"
+    assert (
+        body["error"]["message"]
+        == "Research service is temporarily unavailable."
+    )
+
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    assert "quantitative claim contains no citation" not in response.text
+
+    conversation_store.add_message.assert_called_once_with(
+        user_id="test-user",
+        conversation_id="conv-123",
+        role="user",
+        content="Which approach works well for short context?",
+        citations=[],
+    )
+
+
+def test_send_conversation_message_passes_only_user_history_to_synthesis():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    conversation_store = MagicMock()
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    conversation_store.get_messages.return_value = [
+        {
+            "role": "user",
+            "content": "What approaches improve transformer attention efficiency?",
+            "citations": [],
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "Sparse attention is useful [2606.05208]."
+            ),
+            "citations": [],
+        },
+        {
+            "role": "user",
+            "content": "Which works best for long-context inference?",
+            "citations": [],
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "Sparse attention works well [2606.04511]."
+            ),
+            "citations": [],
+        },
+    ]
+
+    paper = RetrievedPaper(
+        paper_id="2606.11111",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant current-turn evidence.",
+        arxiv_url="https://arxiv.org/abs/2606.11111",
+        source_uri="s3://bucket/2606.11111.md",
+        score=0.91,
+    )
+
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer="Current evidence supports this approach [2606.11111].",
+        cited_papers=[paper],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Which works well for short-context inference?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 200
+
+    synthesis_service.synthesize.assert_called_once_with(
+        question="Which works well for short-context inference?",
+        papers=[paper],
+        conversation_history=[
+            {
+                "role": "user",
+                "content": (
+                    "What approaches improve transformer attention efficiency?"
+                ),
+                "citations": [],
+            },
+            {
+                "role": "user",
+                "content": (
+                    "Which works best for long-context inference?"
+                ),
+                "citations": [],
+            },
+        ],
+    )

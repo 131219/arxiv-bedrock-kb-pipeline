@@ -264,3 +264,48 @@ def test_synthesize_passes_conversation_history_to_generation_backend():
         papers=[paper],
         conversation_history=history,
     )
+
+
+def test_synthesize_retries_once_after_citation_validation_failure():
+    backend = MagicMock()
+
+    backend.generate.side_effect = [
+        (
+            "The method improves runtime by 60%. "
+            "The approach is supported [2606.11111]."
+        ),
+        (
+            "The method improves runtime by 60% [2606.11111]."
+        ),
+    ]
+
+    service = SynthesisService(backend=backend)
+
+    papers = [
+        make_paper("2606.11111"),
+    ]
+
+    result = service.synthesize(
+        question="Which approach works well for short context?",
+        papers=papers,
+    )
+
+    assert result.answer == (
+        "The method improves runtime by 60% [2606.11111]."
+    )
+
+    assert backend.generate.call_count == 2
+
+    first_call = backend.generate.call_args_list[0]
+    second_call = backend.generate.call_args_list[1]
+
+    assert first_call.kwargs == {
+        "question": "Which approach works well for short context?",
+        "papers": papers,
+    }
+
+    assert second_call.kwargs == {
+        "question": "Which approach works well for short context?",
+        "papers": papers,
+        "citation_retry": True,
+    }

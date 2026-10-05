@@ -1,3 +1,4 @@
+import logging
 import os
 import time
 from functools import lru_cache
@@ -50,6 +51,9 @@ from arxiv_pipeline.synthesis.service import (
     SynthesisService,
     SynthesisUnavailableError,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 app = FastAPI(
@@ -354,12 +358,18 @@ def send_conversation_message(
         limit=20,
     )
 
+    user_history = [
+        message
+        for message in history
+        if message.get("role") == "user"
+    ]
+
     retrieval_service = get_retrieval_service()
 
     papers = retrieval_service.search(
         query=request.message,
         max_papers=request.max_papers,
-        conversation_history=history,
+        conversation_history=user_history,
     )
 
     conversation_store.add_message(
@@ -377,11 +387,66 @@ def send_conversation_message(
         )
         citations = []
     else:
-        synthesis_result = get_synthesis_service().synthesize(
-            question=request.message,
-            papers=papers,
-            conversation_history=history,
-        )
+        try:
+            synthesis_result = get_synthesis_service().synthesize(
+                question=request.message,
+                papers=papers,
+                conversation_history=user_history,
+            )
+        except (
+            SynthesisUnavailableError,
+            CitationValidationError,
+        ) as exc:
+            logger.warning(
+                "Conversation synthesis unavailable "
+                "request_id=%s conversation_id=%s error_type=%s error=%s",
+                request_id,
+                conversation_id,
+                type(exc).__name__,
+                str(exc),
+            )
+
+            error_response = ErrorResponse(
+                request_id=request_id,
+                error=ErrorDetail(
+                    code="RESEARCH_UNAVAILABLE",
+                    message="Research service is temporarily unavailable.",
+                ),
+            )
+
+            return JSONResponse(
+                status_code=503,
+                content=error_response.model_dump(),
+                headers={
+                    "X-Request-ID": request_id,
+                    "Cache-Control": "no-store",
+                },
+            )
+
+        except Exception:
+            logger.exception(
+                "Unexpected conversation synthesis failure "
+                "request_id=%s conversation_id=%s",
+                request_id,
+                conversation_id,
+            )
+
+            error_response = ErrorResponse(
+                request_id=request_id,
+                error=ErrorDetail(
+                    code="INTERNAL_ERROR",
+                    message="An internal error occurred.",
+                ),
+            )
+
+            return JSONResponse(
+                status_code=500,
+                content=error_response.model_dump(),
+                headers={
+                    "X-Request-ID": request_id,
+                    "Cache-Control": "no-store",
+                },
+            )
 
         citations = [
             WebsiteCitation(

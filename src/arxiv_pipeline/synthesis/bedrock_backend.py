@@ -20,6 +20,7 @@ class BedrockGenerationBackend:
         question: str,
         papers: list[RetrievedPaper],
         conversation_history: list[dict[str, str]] | None = None,
+        citation_retry: bool = False,
     ) -> str:
         source_sections: list[str] = []
 
@@ -32,6 +33,19 @@ class BedrockGenerationBackend:
         sources = "\n\n".join(source_sections)
 
         conversation_context = ""
+
+        citation_repair = ""
+        if citation_retry:
+            citation_repair = (
+                "Citation repair instructions:\n"
+                "The previous draft failed citation validation.\n"
+                "Every quantitative statement must include an exact supplied "
+                "[paper_id] citation in the same sentence.\n"
+                "Every factual conclusion or comparison must be directly supported "
+                "by an exact supplied [paper_id] citation.\n"
+                "Do not output unsupported numbers.\n"
+                "Do not cite any paper ID that is not provided in the evidence.\n\n"
+            )
 
         if conversation_history:
             history_lines = [
@@ -72,6 +86,7 @@ class BedrockGenerationBackend:
             "unless the evidence explicitly supports that attribution.\n"
             "19. If the evidence discusses or cites prior work, describe the retrieved "
             "paper as discussing, reviewing, evaluating, or reporting that prior work.\n\n"
+            f"{citation_repair}"
             f"{conversation_context}"
             f"Question:\n{question}\n\n"
             f"Evidence:\n{sources}"
@@ -82,11 +97,13 @@ class BedrockGenerationBackend:
         question: str,
         papers: list[RetrievedPaper],
         conversation_history: list[dict[str, str]] | None = None,
+        citation_retry: bool = False,
     ) -> str:
         prompt = self._build_prompt(
             question=question,
             papers=papers,
             conversation_history=conversation_history,
+            citation_retry=citation_retry,
         )
 
         try:

@@ -354,3 +354,48 @@ def test_generate_includes_conversation_history_in_prompt():
         "Question:\nWhich of these is useful for long-context inference?"
         in prompt
     )
+
+
+def test_generate_adds_strict_citation_repair_instructions_on_retry():
+    client = MagicMock()
+
+    client.converse.return_value = {
+        "output": {
+            "message": {
+                "content": [
+                    {
+                        "text": (
+                            "The method improves runtime by 60% "
+                            "[2606.11111]."
+                        )
+                    }
+                ]
+            }
+        }
+    }
+
+    backend = BedrockGenerationBackend(
+        client=client,
+        model_id="test-model",
+    )
+
+    papers = [
+        make_paper(
+            "2606.11111",
+            "The method improves runtime by 60%.",
+        ),
+    ]
+
+    backend.generate(
+        question="Which approach works well for short context?",
+        papers=papers,
+        citation_retry=True,
+    )
+
+    _, kwargs = client.converse.call_args
+    prompt = kwargs["messages"][0]["content"][0]["text"]
+
+    assert "previous draft failed citation validation" in prompt.lower()
+    assert "every quantitative statement" in prompt.lower()
+    assert "same sentence" in prompt.lower()
+    assert "do not output unsupported numbers" in prompt.lower()

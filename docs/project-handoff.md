@@ -3709,3 +3709,195 @@ Before creating infrastructure:
 
 Step 8 will perform final deployed E2E validation and produce the shareable
 private-beta URL.
+
+---
+
+## Multi-turn conversation hardening after extended browser regression — 2026-10-05
+
+### Regression discovered
+
+A longer real browser conversation exposed two multi-turn issues after the
+initial Step 6 validation.
+
+The third follow-up initially failed with:
+
+`CitationValidationError: quantitative claim contains no citation`
+
+The conversation API did not catch that error, so it escaped as an HTTP 500.
+
+After adding controlled error handling, a later retry exposed a second issue:
+
+`CitationValidationError: unsupported citation: 2606.05208`
+
+The unsupported citation came from prior assistant conversation history rather
+than from the papers retrieved for the current turn.
+
+### Citation-validation recovery
+
+Strict citation validation remains enabled.
+
+The system now performs one citation-repair retry when synthesis output fails
+citation validation.
+
+The retry uses stronger generation instructions requiring:
+
+- every quantitative statement to include an exact current `[paper_id]`
+  citation in the same sentence
+- factual conclusions and comparisons to be supported by current evidence
+- unsupported numbers to be omitted
+- citations to use only IDs present in the current retrieved evidence
+
+If the retry still fails validation, the conversation endpoint returns a
+controlled:
+
+`503 RESEARCH_UNAVAILABLE`
+
+instead of leaking an uncaught exception or raw traceback.
+
+### Conversation API error handling
+
+The conversation message endpoint now mirrors the existing research endpoint
+error contract for synthesis failures.
+
+Handled failures include:
+
+- `SynthesisUnavailableError`
+- `CitationValidationError`
+
+Responses include:
+
+- stable `ErrorResponse`
+- `X-Request-ID`
+- `Cache-Control: no-store`
+
+Unexpected synthesis errors return a controlled internal-error response.
+
+Minimal internal logging was added so synthesis failures can be diagnosed
+without exposing sensitive exception details to the client.
+
+### Assistant-history citation contamination fix
+
+Prior assistant messages are no longer passed into retrieval or synthesis
+context.
+
+The system now uses prior user messages only for conversational context.
+
+Reason:
+
+assistant-generated responses may contain citations that were valid for an
+earlier turn but are not part of the current turn's retrieved evidence.
+
+Allowing those previous assistant citations into the next prompt caused Nova
+to reuse old paper IDs, which correctly failed the current citation validator.
+
+Current conversational grounding model:
+
+persisted conversation
+→ recent history
+→ user messages only
+→ current-turn retrieval
+→ current-turn evidence
+→ Nova synthesis
+→ current-turn citation validation
+
+This preserves conversational intent while preventing earlier generated text
+from becoming evidence.
+
+### Recent-history window fix
+
+The conversation store previously queried DynamoDB with:
+
+`ScanIndexForward=True`
+
+combined with:
+
+`Limit=20`
+
+That selected the oldest 20 messages in a long conversation.
+
+The store now queries with:
+
+`ScanIndexForward=False`
+
+to select the newest messages, then reverses the returned items in Python
+before returning them to the caller.
+
+Current behavior:
+
+DynamoDB newest-first query
+→ select newest 20 messages
+→ reverse
+→ chronological order for retrieval/synthesis
+
+This provides a rolling recent-context window instead of freezing context on
+the earliest turns of a long conversation.
+
+### Extended real browser regression validation
+
+A fresh authenticated conversation successfully completed seven consecutive
+research questions in the same chat:
+
+1. transformer attention efficiency approaches
+2. best approach for long-context inference
+3. short-context inference
+4. sparse attention vs KV-cache compression trade-offs
+5. compute-focused optimization
+6. memory-constrained deployment recommendation
+7. summary of the discussion
+
+The originally failing third question succeeded after the fixes.
+
+Later follow-ups remained contextually coherent and returned validated
+current-turn arXiv citations.
+
+### Validation after hardening
+
+Full backend suite:
+
+- 147 tests passed
+- 5 existing dependency deprecation warnings
+
+Static and infrastructure validation:
+
+- Ruff passed
+- CloudFormation lint passed
+- `git diff --check` passed
+
+Frontend:
+
+- 4 Vitest tests passed
+- production Vite build passed
+- oxlint: 0 warnings, 0 errors
+
+### Step 6 status
+
+Step 6 of 8 is complete.
+
+Validated behavior now includes:
+
+- authenticated multi-turn research
+- persistent DynamoDB conversation history
+- browser refresh restoration
+- current-turn retrieval grounding
+- current-turn citation validation
+- one citation-repair retry
+- controlled synthesis failure handling
+- user-only conversational context
+- rolling most-recent-20-message context window
+- seven consecutive real browser turns
+
+### Next milestone
+
+Step 7 of 8 — deploy the private-beta application.
+
+Next actions:
+
+1. inspect default VPC and subnets
+2. inspect API ECR repository state
+3. define the API ECS/Fargate + ALB deployment stack
+4. build and push the API image
+5. deploy the backend
+6. deploy frontend S3/CloudFront
+7. configure production Cognito callback/logout URLs
+8. validate the deployed authenticated multi-turn research flow
+

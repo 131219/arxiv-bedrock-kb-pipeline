@@ -104,8 +104,8 @@ class DynamoDBConversationStore:
                 ":pk": f"USER#{user_id}",
                 ":sk_prefix": f"CONV#{conversation_id}#MSG#",
             },
-            ScanIndexForward=True,
+            ScanIndexForward=False,
             Limit=limit,
         )
 
-        return response.get("Items", [])
+        return list(reversed(response.get("Items", [])))

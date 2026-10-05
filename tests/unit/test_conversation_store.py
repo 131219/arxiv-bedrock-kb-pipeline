@@ -75,17 +75,6 @@ def test_get_messages_returns_conversation_messages_in_order():
         "Items": [
             {
                 "pk": "USER#user-123",
-                "sk": "CONV#conv-123#MSG#1728080000#msg-001",
-                "entity_type": "message",
-                "conversation_id": "conv-123",
-                "message_id": "msg-001",
-                "role": "user",
-                "content": "Which method works best?",
-                "citations": [],
-                "created_at": 1728080000,
-            },
-            {
-                "pk": "USER#user-123",
                 "sk": "CONV#conv-123#MSG#1728080001#msg-002",
                 "entity_type": "message",
                 "conversation_id": "conv-123",
@@ -100,6 +89,17 @@ def test_get_messages_returns_conversation_messages_in_order():
                     }
                 ],
                 "created_at": 1728080001,
+            },
+            {
+                "pk": "USER#user-123",
+                "sk": "CONV#conv-123#MSG#1728080000#msg-001",
+                "entity_type": "message",
+                "conversation_id": "conv-123",
+                "message_id": "msg-001",
+                "role": "user",
+                "content": "Which method works best?",
+                "citations": [],
+                "created_at": 1728080000,
             },
         ]
     }
@@ -155,4 +155,66 @@ def test_conversation_exists_checks_user_scoped_metadata_item():
             "sk": "CONV#conv-123",
         },
         ConsistentRead=True,
+    )
+
+
+def test_get_messages_fetches_newest_messages_and_returns_chronological_order():
+    table = MagicMock()
+
+    # DynamoDB returns newest first when ScanIndexForward=False.
+    table.query.return_value = {
+        "Items": [
+            {
+                "pk": "USER#user-123",
+                "sk": "CONV#conv-123#MSG#1728080021#msg-022",
+                "entity_type": "message",
+                "conversation_id": "conv-123",
+                "message_id": "msg-022",
+                "role": "assistant",
+                "content": "Newest assistant response.",
+                "citations": [],
+                "created_at": 1728080021,
+            },
+            {
+                "pk": "USER#user-123",
+                "sk": "CONV#conv-123#MSG#1728080020#msg-021",
+                "entity_type": "message",
+                "conversation_id": "conv-123",
+                "message_id": "msg-021",
+                "role": "user",
+                "content": "Newest user question.",
+                "citations": [],
+                "created_at": 1728080020,
+            },
+        ]
+    }
+
+    store = DynamoDBConversationStore(
+        table=table,
+        id_factory=lambda: "unused",
+        clock=lambda: 1728080000,
+    )
+
+    messages = store.get_messages(
+        user_id="user-123",
+        conversation_id="conv-123",
+        limit=20,
+    )
+
+    # Callers should still receive history oldest-to-newest.
+    assert [message["message_id"] for message in messages] == [
+        "msg-021",
+        "msg-022",
+    ]
+
+    table.query.assert_called_once_with(
+        KeyConditionExpression=(
+            "pk = :pk AND begins_with(sk, :sk_prefix)"
+        ),
+        ExpressionAttributeValues={
+            ":pk": "USER#user-123",
+            ":sk_prefix": "CONV#conv-123#MSG#",
+        },
+        ScanIndexForward=False,
+        Limit=20,
     )
