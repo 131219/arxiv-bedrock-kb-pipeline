@@ -137,3 +137,25 @@ def test_api_task_role_has_required_bedrock_runtime_permissions():
     assert "bedrock:InvokeModel" in actions
     assert "bedrock:InvokeModelWithResponseStream" in actions
     assert "bedrock:GetInferenceProfile" in actions
+
+def test_alb_ingress_is_restricted_to_cloudfront_origin_facing_prefix_list():
+    template = load_template()
+
+    parameters = template["Parameters"]
+
+    assert "CloudFrontOriginFacingPrefixListId" in parameters
+
+    ingress = template["Resources"]["AlbSecurityGroup"]["Properties"][
+        "SecurityGroupIngress"
+    ]
+
+    assert ingress == [
+        {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "SourcePrefixListId": "CloudFrontOriginFacingPrefixListId",
+        }
+    ]
+
+    assert all("CidrIp" not in rule for rule in ingress)

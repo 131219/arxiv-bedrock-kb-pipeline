@@ -39,6 +39,10 @@ Parameters:
     Type: String
     Default: latest
 
+  CloudFrontOriginFacingPrefixListId:
+    Type: String
+    Description: AWS-managed prefix list ID for CloudFront origin-facing servers.
+
   DesiredCount:
     Type: Number
     Default: 1
@@ -201,7 +205,7 @@ Resources:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: 0.0.0.0/0
+          SourcePrefixListId: !Ref CloudFrontOriginFacingPrefixListId
       SecurityGroupEgress:
         - IpProtocol: "-1"
           CidrIp: 0.0.0.0/0

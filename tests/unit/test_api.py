@@ -1600,3 +1600,197 @@ def test_send_conversation_message_passes_only_user_history_to_synthesis():
             },
         ],
     )
+
+
+def test_send_conversation_message_returns_429_when_rate_limit_is_exceeded():
+    conversation_store = MagicMock()
+    conversation_store.conversation_exists.return_value = True
+
+    rate_limiter = MagicMock()
+    rate_limiter.allow.return_value = False
+
+    retrieval_service = MagicMock()
+    synthesis_service = MagicMock()
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Which approach is most efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 429
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "RATE_LIMIT_EXCEEDED",
+        "message": "Too many research requests. Please try again later.",
+    }
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="test-user",
+    )
+
+    conversation_store.get_messages.assert_not_called()
+    retrieval_service.search.assert_not_called()
+    synthesis_service.synthesize.assert_not_called()
+
+
+def test_send_conversation_message_returns_500_when_rate_limiter_fails():
+    conversation_store = MagicMock()
+    conversation_store.conversation_exists.return_value = True
+
+    rate_limiter = MagicMock()
+    rate_limiter.allow.side_effect = RuntimeError(
+        "sensitive rate limiter failure"
+    )
+
+    retrieval_service = MagicMock()
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Which approach is most efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 500
+
+    body = response.json()
+
+    assert body["error"] == {
+        "code": "INTERNAL_ERROR",
+        "message": "An unexpected internal error occurred.",
+    }
+    assert body["request_id"]
+    assert response.headers["X-Request-ID"] == body["request_id"]
+    assert response.headers["Cache-Control"] == "no-store"
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="test-user",
+    )
+
+    conversation_store.get_messages.assert_not_called()
+    retrieval_service.search.assert_not_called()
+
+
+def test_send_conversation_message_allows_user_within_rate_limit():
+    from arxiv_pipeline.synthesis.models import SynthesisResult
+
+    conversation_store = MagicMock()
+    conversation_store.conversation_exists.return_value = True
+    conversation_store.get_messages.return_value = []
+
+    rate_limiter = MagicMock()
+    rate_limiter.allow.return_value = True
+
+    paper = RetrievedPaper(
+        paper_id="2606.12345",
+        archive_id="arXiv_pdf_2606_001",
+        year=2026,
+        month=6,
+        passage="Relevant transformer passage.",
+        arxiv_url="https://arxiv.org/abs/2606.12345",
+        source_uri="s3://bucket/2606.12345.md",
+        score=0.91,
+    )
+
+    retrieval_service = MagicMock()
+    retrieval_service.search.return_value = [paper]
+
+    synthesis_service = MagicMock()
+    synthesis_service.synthesize.return_value = SynthesisResult(
+        answer="Sparse attention can improve efficiency [2606.12345].",
+        cited_papers=[paper],
+    )
+
+    with (
+        patch(
+            "arxiv_pipeline.api.main.get_conversation_store",
+            return_value=conversation_store,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_rate_limiter",
+            return_value=rate_limiter,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_retrieval_service",
+            return_value=retrieval_service,
+        ),
+        patch(
+            "arxiv_pipeline.api.main.get_synthesis_service",
+            return_value=synthesis_service,
+        ),
+    ):
+        response = client.post(
+            "/api/v1/conversations/conv-123/messages",
+            headers={
+                "Authorization": "Bearer test-token",
+            },
+            json={
+                "message": "Which approach is most efficient?",
+                "max_papers": 5,
+            },
+        )
+
+    assert response.status_code == 200
+
+    rate_limiter.allow.assert_called_once_with(
+        user_id="test-user",
+    )
+
+    retrieval_service.search.assert_called_once_with(
+        query="Which approach is most efficient?",
+        max_papers=5,
+        conversation_history=[],
+    )
+
+    synthesis_service.synthesize.assert_called_once_with(
+        question="Which approach is most efficient?",
+        papers=[paper],
+        conversation_history=[],
+    )

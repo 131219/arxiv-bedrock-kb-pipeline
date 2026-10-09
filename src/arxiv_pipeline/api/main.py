@@ -352,6 +352,46 @@ def send_conversation_message(
             detail="Conversation not found.",
         )
 
+    rate_limiter = get_rate_limiter()
+
+    try:
+        allowed = rate_limiter.allow(user_id=user_id)
+    except Exception:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="INTERNAL_ERROR",
+                message="An unexpected internal error occurred.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=500,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
+    if not allowed:
+        error_response = ErrorResponse(
+            request_id=request_id,
+            error=ErrorDetail(
+                code="RATE_LIMIT_EXCEEDED",
+                message="Too many research requests. Please try again later.",
+            ),
+        )
+
+        return JSONResponse(
+            status_code=429,
+            content=error_response.model_dump(),
+            headers={
+                "X-Request-ID": request_id,
+                "Cache-Control": "no-store",
+            },
+        )
+
     history = conversation_store.get_messages(
         user_id=user_id,
         conversation_id=conversation_id,
