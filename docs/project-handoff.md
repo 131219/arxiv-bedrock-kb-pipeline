@@ -4294,3 +4294,156 @@ Step 8 is the final deployed validation and project closeout:
 ### Step 7 status
 
 Step 7 of 8 is complete.
+
+---
+
+## Step 8 final hardening complete - 2026-10-09
+
+### Status
+
+Step 8 public-beta hardening is complete.
+
+The deployed website API now has:
+
+- per-user DynamoDB rate limiting on the multi-turn conversation message endpoint
+- CloudFront-only origin access to the public ALB
+- immutable commit-SHA-tagged backend deployment
+- healthy ECS Fargate service after redeployment
+
+### Conversation message rate limiting
+
+The endpoint:
+
+`POST /api/v1/conversations/{conversation_id}/messages`
+
+now applies the same per-user DynamoDB-backed rate limiter used by the research path.
+
+Placement:
+
+authentication
+→ conversation ownership check
+→ rate-limit check
+→ history loading
+→ Bedrock retrieval
+→ Nova synthesis
+→ persistence
+
+This preserves authentication and ownership semantics while preventing excess requests from reaching the expensive retrieval and generation path.
+
+Behavior covered by tests:
+
+- allowed users continue through the normal RAG path
+- exceeded limit returns HTTP 429
+- limiter failure returns controlled HTTP 500
+- blocked requests do not proceed to history loading, retrieval, or synthesis
+
+Live deployed validation confirmed:
+
+- requests 1 through 10 returned HTTP 200
+- request 11 returned HTTP 429
+- error code was `RATE_LIMIT_EXCEEDED`
+
+### Direct ALB bypass hardening
+
+Previously the API ALB security group allowed:
+
+`0.0.0.0/0` on TCP port 80
+
+even though CloudFront was the intended public entry point.
+
+The ALB security group now accepts port 80 only from the AWS-managed CloudFront origin-facing prefix list.
+
+Current dev prefix list:
+
+`pl-3b927c52`
+
+Name:
+
+`com.amazonaws.global.cloudfront.origin-facing`
+
+The CloudFormation template accepts the prefix-list ID through:
+
+`CloudFrontOriginFacingPrefixListId`
+
+and configures:
+
+`SourcePrefixListId`
+
+instead of public CIDR ingress.
+
+The ECS task security group remains unchanged and continues to accept port 8080 only from the ALB security group.
+
+Effective deployed network path:
+
+Internet
+→ CloudFront
+→ ALB restricted to CloudFront origin-facing ranges
+→ ECS task restricted to ALB security group
+
+### Live network validation
+
+CloudFront API path:
+
+`https://dv6962rxaits8.cloudfront.net/api/v1/conversations`
+
+returned HTTP 405 for an intentional GET request.
+
+This is expected because that route supports POST, and confirms that:
+
+CloudFront
+→ ALB
+→ FastAPI
+
+remains reachable after the security-group restriction.
+
+Direct ALB access:
+
+`http://arxiv-web-api-dev-1806240518.us-east-1.elb.amazonaws.com/health`
+
+timed out after the ALB ingress restriction.
+
+This confirms direct internet-to-ALB access is blocked.
+
+### Final backend artifact
+
+Hardening source commit:
+
+`972889ec55edf1c5387a88a43aab95757863e7f2`
+
+Backend image tag:
+
+`972889ec55edf1c5387a88a43aab95757863e7f2-amd64`
+
+The image was built for:
+
+- OS: linux
+- architecture: amd64
+
+The final ECS deployment uses:
+
+`arxiv-website-api-dev:4`
+
+Final ECS state:
+
+- Desired: 1
+- Running: 1
+- Pending: 0
+- Failed: 0
+
+### Final validation
+
+Before final deployment:
+
+- `pytest -q` → 166 passed, 5 known SWIG/PyMuPDF deprecation warnings
+- `ruff check src tests` → passed
+- CloudFormation lint for website API and frontend templates → passed
+- `git diff --check` → passed
+
+### Step 8 result
+
+The private-beta website deployment is now hardened against the two identified public-entry risks:
+
+1. unbounded multi-turn Bedrock usage through the conversation endpoint
+2. direct public bypass of CloudFront through the ALB
+
+Step 8 of 8 is complete.
