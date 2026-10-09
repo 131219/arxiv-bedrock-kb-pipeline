@@ -1,6 +1,6 @@
 # arXiv → Bedrock → MCP Project Handoff
 
-Last updated: 2026-10-04
+Last updated: 2026-10-09
 
 ## Project Goal
 
@@ -3901,3 +3901,396 @@ Next actions:
 7. configure production Cognito callback/logout URLs
 8. validate the deployed authenticated multi-turn research flow
 
+
+---
+
+## Step 7 backend deployment checkpoint - 2026-10-08
+
+### Status
+
+Step 7 deployment is in progress.
+
+The backend infrastructure is now deployed and serving successfully on AWS.
+
+### Backend CloudFormation stack
+
+Stack:
+
+`arxiv-website-api-dev`
+
+The stack currently manages the dedicated website backend resources including:
+
+- ECR repository
+- ECS/Fargate cluster and service
+- task definition
+- execution role
+- application task role
+- CloudWatch log group
+- internet-facing Application Load Balancer
+- target group
+- listener
+- ALB and task security groups
+
+The service was initially bootstrapped with `DesiredCount=0` so that the
+ECR repository could exist before the first application image was pushed.
+
+After publishing and verifying the application image, the stack was updated
+to `DesiredCount=1`.
+
+### Backend container image
+
+Repository:
+
+`559050237716.dkr.ecr.us-east-1.amazonaws.com/arxiv-website-api-dev`
+
+The first Docker push exposed a BuildKit provenance/attestation issue.
+
+The original Git-SHA tag resolved to a small metadata artifact instead of the
+intended deployable application image.
+
+The application was rebuilt explicitly for the Fargate runtime with:
+
+- platform: `linux/amd64`
+- BuildKit provenance disabled
+
+Correct deployed image tag:
+
+`1245c2e99b9e68009be4e8ffbf26354862aa04cd-amd64`
+
+Verified image digest:
+
+`sha256:9de5440d72592251bb49e0ef94a3ed0bb7e313754f33b6e89a43f36c53961eb8`
+
+Verified ECR image properties:
+
+- status: ACTIVE
+- size: 93,266,681 bytes
+- manifest: `application/vnd.docker.distribution.manifest.v2+json`
+
+The ECR repository uses immutable tags, so the failed artifact tag was not
+silently overwritten.
+
+### ECS/Fargate runtime verification
+
+ECS service:
+
+`arxiv-website-api-service-dev`
+
+Cluster:
+
+`arxiv-website-api-cluster-dev`
+
+Verified state:
+
+- desired tasks: 1
+- running tasks: 1
+- pending tasks: 0
+- failed tasks: 0
+- deployment status: PRIMARY
+- service reached steady state
+
+### Load balancer verification
+
+ALB DNS name:
+
+`arxiv-web-api-dev-1806240518.us-east-1.elb.amazonaws.com`
+
+Target group:
+
+`arn:aws:elasticloadbalancing:us-east-1:559050237716:targetgroup/arxiv-web-api-dev/9eb02993f21afbf9`
+
+Verified target:
+
+- target IP: `172.31.83.251`
+- target port: `8080`
+- target health: `healthy`
+
+External health request:
+
+`GET /health`
+
+returned:
+
+`HTTP/1.1 200 OK`
+
+with:
+
+`{"status":"healthy","service":"arxiv-research-paper-assistant"}`
+
+This verifies the path:
+
+Internet
+→ ALB
+→ target group
+→ ECS/Fargate task
+→ Uvicorn
+→ FastAPI
+
+### Authentication smoke-test status
+
+An unauthenticated:
+
+`POST /api/v1/conversations`
+
+correctly returned:
+
+`401 Unauthorized`
+
+The first authenticated test also returned 401.
+
+Local JWT inspection showed that the copied Cognito access token had expired.
+The token otherwise contained the expected:
+
+- Cognito user-pool issuer
+- application client ID
+- `token_use=access`
+
+A fresh Cognito access token was obtained and locally verified with:
+
+`expired: False`
+
+The deployed authenticated conversation flow has not yet been re-tested with
+the fresh token.
+
+### Exact next step
+
+Use the fresh Cognito access token against the deployed backend:
+
+1. `POST /api/v1/conversations`
+2. verify conversation creation and DynamoDB access
+3. `POST /api/v1/conversations/{conversation_id}/messages`
+4. verify Bedrock Knowledge Base retrieval
+5. verify Nova synthesis and citation validation
+6. fetch the conversation to verify persistence
+
+After the deployed backend application path is validated, continue Step 7 with
+the S3 + CloudFront frontend deployment and deployed browser E2E validation.
+
+### Step 7 status
+
+Step 7 of 8 is IN PROGRESS.
+
+---
+
+## Step 7 deployed backend application validation - 2026-10-08
+
+### Authenticated deployed smoke test
+
+A fresh Cognito access token was verified as non-expired.
+
+Authenticated conversation creation against the deployed ALB succeeded:
+
+`POST /api/v1/conversations`
+
+Result:
+
+- HTTP 200
+- conversation ID:
+  `8f11c0cf-7a67-44a9-aade-f1c1e47bad5a`
+
+This verified deployed:
+
+- Cognito JWT validation
+- user identity extraction
+- Fargate outbound access to Cognito JWKS
+- ECS task-role access to DynamoDB
+- conversation metadata persistence
+
+### Deployed RAG validation
+
+The following question was sent through the deployed conversation endpoint:
+
+`What are the main efficiency benefits of attention mechanisms?`
+
+Endpoint:
+
+`POST /api/v1/conversations/{conversation_id}/messages`
+
+Result:
+
+- HTTP 200
+- Bedrock Knowledge Base retrieval succeeded
+- Nova synthesis succeeded
+- citation validation succeeded
+- response contained grounded arXiv citations
+- user and assistant messages were persisted
+
+The deployed request path was therefore validated as:
+
+Cognito authentication
+→ ALB
+→ ECS/Fargate FastAPI
+→ DynamoDB conversation lookup
+→ Bedrock Knowledge Base retrieval
+→ Nova synthesis
+→ citation validation
+→ DynamoDB persistence
+→ HTTP 200 response
+
+### Conversation restoration validation
+
+`GET /api/v1/conversations/{conversation_id}`
+
+returned HTTP 200 and restored both:
+
+- the original user message
+- the generated assistant response with citations
+
+This validates the deployed backend flow:
+
+create
+→ retrieve
+→ synthesize
+→ cite
+→ persist
+→ restore
+
+### Backend deployment status
+
+The core deployed backend application path is now validated end-to-end.
+
+Step 7 is still IN PROGRESS because the production-style frontend deployment
+through S3 + CloudFront and the final deployed browser E2E remain outstanding.
+
+
+---
+
+## Step 7 deployment complete - 2026-10-09
+
+### Status
+
+Step 7 of 8 is complete.
+
+The backend and frontend are now deployed to AWS and the full browser-based
+multi-turn research flow has been validated.
+
+### Frontend infrastructure
+
+CloudFormation stack:
+
+`arxiv-website-frontend-dev`
+
+Frontend bucket:
+
+`arxiv-website-frontend-dev-559050237716`
+
+CloudFront distribution:
+
+`ELEFSJOF6CYU9`
+
+CloudFront domain:
+
+`dv6962rxaits8.cloudfront.net`
+
+Website URL:
+
+`https://dv6962rxaits8.cloudfront.net`
+
+Architecture:
+
+Browser
+→ CloudFront HTTPS
+→ private S3 for frontend assets
+
+and:
+
+Browser `/api/*`
+→ CloudFront
+→ ALB
+→ ECS/Fargate FastAPI
+
+The S3 bucket remains private and is accessed by CloudFront through Origin
+Access Control.
+
+### Frontend deployment fixes
+
+Two CloudFront/S3 deployment issues were diagnosed and corrected.
+
+1. The initial CloudFront deployment used an invalid managed cache-policy ID
+   for the `/api/*` behavior.
+
+   The API behavior now uses the correct AWS managed `CachingDisabled` policy:
+
+   `4135ea2d-6df8-44a3-9df3-4b5a84be39ad`
+
+2. The first live S3 request returned `AccessDenied`.
+
+   Inspection showed that the bucket-policy `AWS:SourceArn` contained an
+   unintended trailing newline caused by a multiline YAML scalar.
+
+   The policy was changed to an inline `!Sub` string so that the CloudFront
+   distribution ARN exactly matches the signed request source ARN.
+
+After the fix:
+
+`GET https://dv6962rxaits8.cloudfront.net`
+
+returned:
+
+`HTTP/2 200`
+
+### Cognito deployed URLs
+
+The existing localhost development URLs were preserved.
+
+Callback URLs now include:
+
+- `http://localhost:5173/auth/callback`
+- `https://dv6962rxaits8.cloudfront.net/auth/callback`
+
+Logout URLs now include:
+
+- `http://localhost:5173/`
+- `https://dv6962rxaits8.cloudfront.net/`
+
+The OAuth authorization-code + PKCE flow continues to use the dedicated
+website Cognito app client.
+
+### Production frontend build
+
+The production Vite build used the CloudFront callback and logout URLs.
+
+The production bundle was verified not to contain the localhost redirect URI.
+
+The compiled frontend artifacts were uploaded to the private S3 bucket and
+served through CloudFront.
+
+### Deployed browser E2E
+
+The deployed website successfully completed:
+
+1. Cognito authentication
+2. initial research question
+3. Bedrock Knowledge Base retrieval
+4. Nova synthesis
+5. citation rendering
+6. follow-up research question using conversation context
+7. additional multi-turn follow-up
+8. persisted conversation restoration after browser refresh
+
+The deployed application path is therefore validated as:
+
+CloudFront frontend
+→ Cognito
+→ CloudFront `/api/*`
+→ ALB
+→ ECS/Fargate
+→ DynamoDB
+→ Bedrock Knowledge Base
+→ Nova
+→ citation validation
+→ persisted multi-turn conversation
+
+### Remaining work
+
+Step 8 is the final deployed validation and project closeout:
+
+- run the complete automated validation suite
+- inspect final Git state
+- commit and push the deployment work
+- review remaining public-beta hardening items
+- document the final shareable URL and deployment state
+
+### Step 7 status
+
+Step 7 of 8 is complete.
