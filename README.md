@@ -250,7 +250,12 @@ The June 2026 manifest contains:
 239 TAR archives
 Approximately 31,999 papers
 
-Three archives were processed during controlled testing. The complete workload was intentionally not launched to avoid unplanned AWS costs.
+Current indexed corpus:
+
+35+ TAR archives processed
+5,000+ papers indexed in the Bedrock Knowledge Base
+
+After the single-archive validation above, the pipeline was scaled to 35+ archives. The complete monthly workload has not been launched yet, to avoid unplanned AWS costs.
 
 Project status
 
