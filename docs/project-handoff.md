@@ -1,6 +1,6 @@
 # arXiv → Bedrock → MCP Project Handoff
 
-Last updated: 2026-10-09
+Last updated: 2026-11-05
 
 ## Project Goal
 
@@ -4447,3 +4447,323 @@ The private-beta website deployment is now hardened against the two identified p
 2. direct public bypass of CloudFront through the ALB
 
 Step 8 of 8 is complete.
+
+---
+
+## Website deep-hibernation + restart runbook - 2026-11-05
+
+### Purpose
+
+The standalone website is being intentionally taken offline to stop recurring AWS runtime costs while preserving the durable project state required to resume later.
+
+This is a cost-control pause, not a project reset.
+
+Source-of-truth for restart:
+
+- GitHub repository: `131219/arxiv-bedrock-kb-pipeline`
+- branch/checkpoint used for the completed website milestone: `feature/website-api-contract`
+- handoff: `docs/project-handoff.md`
+- website API IaC: `infrastructure/cloudformation/templates/website-api.yaml`
+- website frontend IaC: `infrastructure/cloudformation/templates/website-frontend.yaml`
+- persistent state IaC: `infrastructure/cloudformation/templates/state.yaml`
+- backend container source: repository code + `Dockerfile.api`
+
+Do not redesign the application when resuming. Redeploy the existing architecture unless there is a deliberate new engineering decision.
+
+### Hibernation checkpoint
+
+Completed before this handoff update:
+
+1. ECS service `arxiv-website-api-service-dev` was scaled to:
+   - desired: 0
+2. Frontend S3 deployment bucket `arxiv-website-frontend-dev-559050237716` was emptied.
+3. CloudFormation stack `arxiv-website-frontend-dev` was deleted successfully.
+4. Images in ECR repository `arxiv-website-api-dev` were deleted successfully.
+
+The previously deployed CloudFront distribution/domain is no longer a restart target. A future frontend deployment may create a new distribution/domain.
+
+Still to complete/verify after this checkpoint:
+
+1. delete CloudFormation stack `arxiv-website-api-dev`
+2. verify the ALB, ECS service/cluster resources created by that stack, security groups, ECR repository, and API log group are gone
+3. delete Bedrock Managed Knowledge Base `L5V7IRHDAG` if the goal remains minimum ongoing cost
+4. verify remaining recurring AWS charges after Cost Explorer catches up
+
+Do not mark these pending items complete until AWS confirms deletion.
+
+### Resources intentionally preserved for restart
+
+Preserve unless explicitly deciding to destroy project state:
+
+- GitHub repository and full commit history
+- `docs/project-handoff.md`
+- processed corpus bucket `arxiv-bedrock-kb-prateek-559050237716`
+- DynamoDB state/conversation tables
+- dedicated website Cognito user pool and users
+- AWS Budget alert
+- ingestion infrastructure/source needed to regenerate or re-ingest the corpus
+
+Current dedicated website Cognito configuration from the completed deployment:
+
+- user pool: `us-east-1_Eu8jubWKO`
+- app client: `1vdrv1t7i7edngng9j903vj5r6`
+- Cognito domain: `arxiv-website-dev-559050237716.auth.us-east-1.amazoncognito.com`
+
+Cognito remains the identity source. Do not move user passwords into DynamoDB or application storage.
+
+### Important restart consequence of deleting the Managed Knowledge Base
+
+The old Knowledge Base ID:
+
+`L5V7IRHDAG`
+
+and old data source ID:
+
+`YX4U92DHGS`
+
+must be treated as historical identifiers if the Knowledge Base is deleted.
+
+On restart:
+
+1. recreate a Managed Bedrock Knowledge Base for the preserved processed corpus
+2. recreate/connect its data source
+3. run ingestion against the preserved S3 corpus
+4. wait for ingestion to complete successfully
+5. record the NEW Knowledge Base ID and data source ID
+6. pass the new Knowledge Base ID into the website API deployment
+7. update this handoff with the new identifiers
+
+Never hard-code or assume the deleted Knowledge Base ID still exists.
+
+### Website restart procedure
+
+Use this order when the website needs to go live again.
+
+#### 1. Restore AWS CLI access
+
+Authenticate:
+
+`aws sso login --profile arxiv-pipeline --use-device-code`
+
+Verify:
+
+`aws sts get-caller-identity --profile arxiv-pipeline`
+
+Expected AWS account:
+
+`559050237716`
+
+Region:
+
+`us-east-1`
+
+#### 2. Restore repository checkpoint
+
+Use the repository state described by this handoff.
+
+Before deploying:
+
+- fetch/pull the intended branch
+- inspect `git status`
+- do not stage or modify `tmp/`
+- run the existing test/lint/CloudFormation validation suite
+- use feature-branch → PR/CI → merge workflow for new engineering changes
+
+The website was fully validated before hibernation with:
+
+- 166 pytest tests passing
+- Ruff passing
+- website CloudFormation lint passing
+- browser authentication
+- multi-turn RAG
+- citation validation
+- persistence
+- rate limiting
+- CloudFront-only ALB ingress
+
+#### 3. Verify persistent state before recreating runtime
+
+Confirm that the intentionally preserved resources still exist:
+
+- processed S3 corpus
+- DynamoDB conversation/state tables
+- dedicated Cognito user pool/client
+
+If any were intentionally deleted later, restore/recreate them before continuing.
+
+#### 4. Recreate the Bedrock Knowledge Base if it was deleted
+
+Use the preserved processed corpus as the source.
+
+The application expects:
+
+- a Managed Bedrock Knowledge Base
+- fresh semantic retrieval from that Knowledge Base
+- Nova synthesis model `us.amazon.nova-2-lite-v1:0`
+
+After recreation and ingestion, verify retrieval independently before deploying the website API.
+
+Record the new Knowledge Base ID and use it for the API stack parameter `KnowledgeBaseId`.
+
+#### 5. Recreate backend infrastructure
+
+Deploy:
+
+`infrastructure/cloudformation/templates/website-api.yaml`
+
+Stack name:
+
+`arxiv-website-api-dev`
+
+Important parameters/configuration include:
+
+- Environment = `dev`
+- ProjectName = `arxiv`
+- VPC and public subnet IDs for the chosen deployment VPC
+- current Knowledge Base ID
+- synthesis model = `us.amazon.nova-2-lite-v1:0`
+- Cognito user pool ID = `us-east-1_Eu8jubWKO`
+- Cognito app client ID = `1vdrv1t7i7edngng9j903vj5r6`
+- AWS-managed CloudFront origin-facing prefix-list ID for the current region
+- immutable backend image tag
+- DesiredCount = 1 only after a valid backend image exists in ECR
+
+The stack recreates the API runtime architecture:
+
+CloudFront origin
+→ ALB
+→ ECS/Fargate FastAPI
+
+The ALB ingress must remain restricted to the AWS-managed CloudFront origin-facing prefix list. Do not reopen it to `0.0.0.0/0`.
+
+#### 6. Rebuild and push backend image
+
+Rebuild from the repository for:
+
+- OS: linux
+- architecture: amd64
+- provenance disabled, matching the previously validated Fargate-compatible build approach
+
+Use an immutable commit-SHA-based tag.
+
+Push to the ECR repository created by the API stack.
+
+Update/redeploy the API stack/service to the immutable image tag and set DesiredCount to 1.
+
+Wait for:
+
+- desired = 1
+- running = 1
+- pending = 0
+- healthy target in the ALB target group
+
+Verify `/health` through the intended path.
+
+#### 7. Recreate frontend infrastructure
+
+Deploy:
+
+`infrastructure/cloudformation/templates/website-frontend.yaml`
+
+Stack name:
+
+`arxiv-website-frontend-dev`
+
+Pass the recreated API ALB DNS name as the API origin.
+
+This stack recreates:
+
+- private S3 frontend bucket
+- CloudFront Origin Access Control
+- CloudFront distribution
+- `/api/*` routing to the ALB
+
+Capture the NEW CloudFront distribution ID and domain. Do not assume the old domain `dv6962rxaits8.cloudfront.net` will return.
+
+#### 8. Update Cognito redirect/logout URLs
+
+After the new CloudFront domain is known, ensure the dedicated Cognito website app client includes:
+
+Callback URL:
+
+`https://<new-cloudfront-domain>/auth/callback`
+
+Logout URL:
+
+`https://<new-cloudfront-domain>/`
+
+Keep localhost development URLs only if local development still needs them.
+
+The browser login flow remains:
+
+Cognito Managed Login
+→ Authorization Code + PKCE
+→ callback
+→ access token
+→ browser `sessionStorage`
+→ Bearer token to FastAPI
+
+The current frontend does not implement automatic refresh-token persistence. Do not claim otherwise without implementing and validating it.
+
+#### 9. Build and upload the production frontend
+
+Build the React/Vite frontend using the NEW deployed Cognito callback/logout URLs.
+
+Verify the production bundle does not accidentally contain an obsolete CloudFront callback or localhost-only production configuration.
+
+Upload the compiled frontend artifacts to the recreated private frontend S3 bucket.
+
+Invalidate CloudFront if necessary after deployment.
+
+#### 10. Re-run deployed E2E validation
+
+Do not call the website restored until all of these pass:
+
+1. CloudFront root returns the frontend
+2. Cognito signup/login for a valid user works
+3. authentication callback succeeds
+4. `POST /api/v1/conversations` succeeds
+5. first research question performs fresh Bedrock KB retrieval
+6. Nova synthesis succeeds
+7. citations pass validation and render
+8. follow-up question uses prior USER turns as conversational context
+9. previous ASSISTANT output is not treated as retrieval evidence
+10. user + assistant messages persist to DynamoDB
+11. conversation restoration works
+12. rate limiter allows 10 requests per 60 seconds per authenticated user and blocks the 11th with HTTP 429
+13. direct ALB internet access remains blocked
+14. CloudFront `/api/*` continues to reach the backend
+
+### Cost-control rule after restart
+
+The main recurring website costs observed before hibernation were:
+
+- Application Load Balancer
+- VPC/public networking
+- ECS/Fargate
+- Bedrock Managed Knowledge Base
+
+Cognito, DynamoDB, and S3 were negligible at the observed development traffic level.
+
+If the website is not actively needed for a material period, use this hibernation runbook again instead of leaving the always-on stack running.
+
+Keep the AWS Budget alert enabled.
+
+### Resume summary for a fresh chat/engineer
+
+If resuming from hibernation, do NOT restart development from scratch.
+
+Read this handoff first, then:
+
+preserved GitHub + corpus + DynamoDB + Cognito
+→ recreate/re-ingest Managed Bedrock Knowledge Base if deleted
+→ deploy backend CloudFormation
+→ build/push immutable amd64 backend image
+→ run ECS service
+→ deploy frontend CloudFormation
+→ update Cognito URLs to the new CloudFront domain
+→ build/upload frontend
+→ execute full deployed E2E validation
+
+The website's original 8-step implementation milestone was complete before hibernation. The task on resume is infrastructure restoration and validation, not reimplementation.
+
