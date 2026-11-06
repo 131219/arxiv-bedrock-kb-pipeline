@@ -4767,3 +4767,34 @@ preserved GitHub + corpus + DynamoDB + Cognito
 
 The website's original 8-step implementation milestone was complete before hibernation. The task on resume is infrastructure restoration and validation, not reimplementation.
 
+### Hibernation final state
+
+As of 2026-11-05, the standalone website is intentionally offline.
+
+Confirmed absent:
+
+- website ECS service/runtime
+- Application Load Balancer
+- CloudFront distribution
+- Elastic IP addresses
+- NAT Gateways
+- Managed Bedrock Knowledge Base
+
+Intentionally preserved:
+
+- GitHub repository and handoff
+- processed arXiv corpus in S3
+- DynamoDB state/conversation tables
+- dedicated website Cognito user pool/client/users
+- AWS Budget alert
+- reusable Infrastructure as Code and application source
+
+Expected cost posture:
+
+- the former recurring ALB + VPC/public IPv4 + ECS/Fargate + Managed Knowledge Base charges should stop
+- only very small storage/state charges may remain for preserved S3/DynamoDB or other retained resources
+- Cost Explorer may lag, so verify the post-hibernation run rate after billing data updates
+
+Restart rule:
+
+Do not try to revive deleted historical resource IDs. Follow the restart runbook in this handoff, recreate the Managed Knowledge Base and website infrastructure, record newly created IDs/domains, then rerun the full deployed E2E validation.
