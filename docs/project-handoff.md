@@ -1,6 +1,6 @@
 # arXiv → Bedrock → MCP Project Handoff
 
-Last updated: 2026-11-05
+Last updated: 2026-11-24
 
 ## Project Goal
 
@@ -4798,3 +4798,94 @@ Expected cost posture:
 Restart rule:
 
 Do not try to revive deleted historical resource IDs. Follow the restart runbook in this handoff, recreate the Managed Knowledge Base and website infrastructure, record newly created IDs/domains, then rerun the full deployed E2E validation.
+
+---
+
+## Final deep-hibernation verification — 2026-11-24
+
+This section supersedes the resource-status portion of the 2026-11-05 hibernation checkpoint. The earlier architecture history and restart runbook remain valid.
+
+### Additional cleanup completed
+
+The remaining AWS runtime/support resources were removed:
+
+- legacy ECS API service and cluster
+- AWS Batch job queue `arxiv-job-queue-dev`
+- AWS Batch Fargate compute environment `arxiv-fargate-compute-dev`
+- Batch-created ECS cluster
+- ECR repositories `arxiv-pipeline-dev`, `arxiv-mcp-dev`, `arxiv-pipeline`, and `arxiv-api`, including their images
+- 9 remaining CloudWatch alarms
+- CloudWatch dashboard `arxiv-pipeline-dev`
+- 10 remaining CloudWatch log groups
+
+Final CLI verification returned:
+
+```text
+ECS clusters: []
+AWS Batch compute environments: []
+AWS Batch job queues: []
+ECR repositories: []
+CloudWatch alarms: []
+CloudWatch dashboards: []
+CloudWatch log groups: []
+```
+
+No ECS/Fargate or Batch compute is running.
+
+### Durable state intentionally preserved
+
+S3 corpus bucket:
+
+`arxiv-bedrock-kb-prateek-559050237716`
+
+Latest inspection:
+
+```text
+11,470 objects
+387.8 MiB
+```
+
+Preserved DynamoDB tables:
+
+- `arxiv-archive-processing-dev`
+- `arxiv-conversations-dev`
+- `arxiv-research-rate-limit-dev`
+
+Preserved Cognito user pools:
+
+- `us-east-1_7iSH7E7pu` — `arxiv-mcp-dev-users`
+- `us-east-1_Eu8jubWKO` — `arxiv-website-dev-users`
+
+These resources are intentionally retained to make restoration faster.
+
+### Billing verification
+
+Cost Explorer for 2026-11-24 returned no charged services:
+
+```text
+Services: []
+```
+
+Billing data can lag, so Cost Explorer should still be checked after future restores or shutdowns.
+
+### Restore rule
+
+Do not rebuild the application from scratch.
+
+Use the existing restart runbook in this handoff:
+
+```text
+GitHub source
++ preserved S3 corpus
++ preserved DynamoDB state
++ preserved Cognito identity
+→ recreate Bedrock Knowledge Base
+→ recreate ECR/images
+→ redeploy ECS/Fargate + ALB
+→ redeploy CloudFront frontend
+→ update Cognito callback/logout URLs
+→ run full E2E validation
+```
+
+Historical Bedrock Knowledge Base ID `L5V7IRHDAG`, data source ID `YX4U92DHGS`, and CloudFront domain `dv6962rxaits8.cloudfront.net` are deleted historical identifiers and must not be treated as live resources.
+
