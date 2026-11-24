@@ -2,8 +2,11 @@ import os
 from typing import Any
 
 import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from arxiv_pipeline.api.models import ResearchCitation
+from arxiv_pipeline.retrieval.service import RetrievalUnavailableError
 
 
 class BedrockKnowledgeBaseService:
@@ -19,10 +22,20 @@ class BedrockKnowledgeBaseService:
         # MCP retrieval does not require a generative model.
         self.model_id = os.getenv("BEDROCK_MODEL_ID")
 
+        aws_config = Config(
+            connect_timeout=3,
+            read_timeout=10,
+            retries={
+                "max_attempts": 3,
+                "mode": "standard",
+            },
+        )
+
         # Used for Knowledge Base retrieval.
         self.agent_runtime = boto3.client(
             "bedrock-agent-runtime",
             region_name=self.region,
+            config=aws_config,
         )
 
         # Only create the generative Bedrock client if a model is configured.
@@ -30,6 +43,7 @@ class BedrockKnowledgeBaseService:
             boto3.client(
                 "bedrock-runtime",
                 region_name=self.region,
+                config=aws_config,
             )
             if self.model_id
             else None
@@ -43,17 +57,30 @@ class BedrockKnowledgeBaseService:
         """
         Retrieve semantically relevant chunks from the Bedrock Knowledge Base.
         """
-        response = self.agent_runtime.retrieve(
-            knowledgeBaseId=self.knowledge_base_id,
-            retrievalQuery={
-                "text": question,
-            },
-            retrievalConfiguration={
-                "managedSearchConfiguration": {
-                    "numberOfResults": number_of_results,
-                }
-            },
-        )
+        try:
+            response = self.agent_runtime.retrieve(
+                knowledgeBaseId=self.knowledge_base_id,
+                retrievalQuery={
+                    "text": question,
+                },
+                retrievalConfiguration={
+                    "managedSearchConfiguration": {
+                        "numberOfResults": number_of_results,
+                    }
+                },
+            )
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code")
+
+            if error_code in {
+                "ThrottlingException",
+                "ServiceUnavailableException",
+            }:
+                raise RetrievalUnavailableError(
+                    "Bedrock retrieval is temporarily unavailable"
+                ) from exc
+
+            raise
 
         return response.get("retrievalResults", [])
 

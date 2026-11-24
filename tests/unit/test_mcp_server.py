@@ -1,10 +1,12 @@
 from unittest.mock import MagicMock, patch
+from arxiv_pipeline.retrieval.models import RetrievedPaper
 
 import pytest
 
 from arxiv_pipeline.mcp.models import SearchPapersResponse
 from arxiv_pipeline.mcp.server import (
     get_bedrock_service,
+    get_retrieval_service,
     normalize_result,
     search_papers,
 )
@@ -13,7 +15,9 @@ from arxiv_pipeline.mcp.server import (
 @pytest.fixture(autouse=True)
 def clear_cached_service():
     get_bedrock_service.cache_clear()
+    get_retrieval_service.cache_clear()
     yield
+    get_retrieval_service.cache_clear()
     get_bedrock_service.cache_clear()
 
 
@@ -104,6 +108,41 @@ def test_search_papers_returns_typed_response():
         question="transformer attention",
         number_of_results=15,
     )
+
+
+def test_search_papers_delegates_to_shared_retrieval_service():
+    retrieval_service = MagicMock()
+
+    retrieval_service.search.return_value = [
+        RetrievedPaper(
+            paper_id="2606.12345",
+            archive_id="arXiv_pdf_2606_001",
+            year=2026,
+            month=6,
+            passage="A retrieved passage.",
+            arxiv_url="https://arxiv.org/abs/2606.12345",
+            source_uri="s3://bucket/2606.12345.md",
+            score=0.88,
+        )
+    ]
+
+    with patch(
+        "arxiv_pipeline.mcp.server.get_retrieval_service",
+        return_value=retrieval_service,
+    ):
+        response = search_papers(
+            query="transformer attention",
+            top_k=5,
+        )
+
+    retrieval_service.search.assert_called_once_with(
+        query="transformer attention",
+        max_papers=5,
+    )
+
+    assert response.result_count == 1
+    assert response.results[0].paper_id == "2606.12345"
+    assert response.results[0].text == "A retrieved passage."
 
 
 @pytest.mark.parametrize(

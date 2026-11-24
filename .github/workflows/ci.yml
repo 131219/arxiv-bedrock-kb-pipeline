@@ -119,6 +119,21 @@ jobs:
             echo "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
           fi
 
+      - name: Deploy state stack
+        run: |
+          PARAMS=$(jq -r '
+            .[]
+            | "\(.ParameterKey)=\(.ParameterValue)"
+          ' infrastructure/cloudformation/parameters/state-dev.json)
+
+          aws cloudformation deploy \
+            --stack-name arxiv-state-dev \
+            --template-file infrastructure/cloudformation/templates/state.yaml \
+            --role-arn arn:aws:iam::559050237716:role/arxiv-cloudformation-deploy-dev \
+            --parameter-overrides $PARAMS \
+            --no-fail-on-empty-changeset \
+            --region us-east-1
+
       - name: Deploy processing stack
         env:
           IMAGE_TAG: ${{ github.sha }}
